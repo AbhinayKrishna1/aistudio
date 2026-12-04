@@ -11,8 +11,11 @@ backend/media/renders/*
 backend/media/samples/*
 !backend/media/**/.gitkeep
 
-# Node / Next.js
+# Node / Next.js / Cloudflare Workers
 node_modules/
+.wrangler/
+.dev.vars
+.tmp_cf_api_routes/
 frontend/node_modules/
 frontend/.next/
 frontend/out/

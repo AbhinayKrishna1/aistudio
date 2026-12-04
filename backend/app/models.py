@@ -53,8 +53,10 @@ class VideoAsset(BaseModel):
 class OperationsConfig(BaseModel):
     extract_viral_clips: bool = True
     smart_reframe_9_16: bool = True
+    video_style: str = "full_speaker_9_16"
+    color_lut: str = "raw"
     animated_captions: bool = True
-    caption_style: CaptionStyle = CaptionStyle.HORMOZI_POP
+    caption_style: str = "mozi_emerald"
     remove_silence_fillers: bool = True
     ai_hooks_and_broll: bool = True
     ai_dubbing_translate: bool = False

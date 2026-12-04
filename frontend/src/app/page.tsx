@@ -2,793 +2,952 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  CheckCircle2,
+  Globe2,
+  Link2,
+  TrendingUp,
+} from "lucide-react";
+import SiteNavbar from "@/components/SiteNavbar";
+import SiteFooter from "@/components/SiteFooter";
+import AntigravityCanvas from "@/components/AntigravityCanvas";
+import MagneticButton from "@/components/MagneticButton";
+import RevealOnScroll from "@/components/RevealOnScroll";
 import SpotlightCard from "@/components/SpotlightCard";
 import InteractiveHeroDemo from "@/components/InteractiveHeroDemo";
+import BeforeAfterSlider from "@/components/BeforeAfterSlider";
 import RoiCalculator from "@/components/RoiCalculator";
+import StylesWallShowcase from "@/components/StylesWallShowcase";
+import { CAPTION_STYLES } from "@/lib/captionStyles";
 
-const PIPELINE_STAGES = [
+const CLIP_ANYTHING_PROMPTS = [
   {
-    id: "ingest",
-    step: "01",
-    title: "Ingest & Acoustic Prosody",
-    latency: "0.8s / 10m video",
-    summary:
-      "Streams 16 kHz mono PCM audio immediately while proxy video frames decode in parallel. Computes short-time RMS energy, pitch variance, and laughter/emphasis spikes.",
-    code: `{
-  "stage": "acoustic_prosody_v2",
-  "sample_rate_hz": 16000,
-  "excitement_peaks": [
-    { "t": 14.2, "rms_norm": 0.94, "event": "vocal_emphasis" },
-    { "t": 38.6, "rms_norm": 0.91, "event": "audience_reaction" }
-  ],
-  "diarization": { "speakers_detected": 2, "overlap_pct": 1.4 }
-}`,
+    prompt: "Moments where she shares exact retention numbers",
+    matches: 3,
+    topScore: 99,
+    timecode: "14:22 – 15:00",
+    quote:
+      "Once we added animated word highlights and smart B-roll cutaways, viewer retention jumped from 38% to 74%.",
+    videoSrc: "/showcase/short-founder.mp4",
+    objPos: "object-[24%_center]",
+    cues: ["Metric mention", "Vocal emphasis peak", "Standalone payoff"],
   },
   {
-    id: "scoring",
-    step: "02",
-    title: "Gemini Multimodal Scoring",
-    latency: "1.9s structured JSON",
-    summary:
-      "Fuses word-aligned transcripts, acoustic excitement peaks, and 1 fps keyframes inside Gemini 2.5 Flash to score candidate narrative arcs across Hook, Value, Clarity, and Pacing.",
-    code: `{
-  "clip_id": "cand_01",
-  "window_sec": [34.2, 56.8],
-  "virality_score": 97,
-  "sub_metrics": { "hook": 98, "value": 96, "clarity": 95, "pacing": 98 },
-  "hook_banner": "THE 3-SECOND SCROLL-STOP RULE",
-  "broll_cue": "Viewer Retention Jump: 38% -> 74%"
-}`,
+    prompt: "High-emotion laughter & authentic guest reactions",
+    matches: 4,
+    topScore: 97,
+    timecode: "28:10 – 28:29",
+    quote:
+      "Genuine studio laughter and unscripted emotional reactions generate 3x higher share rates than scripted hooks.",
+    videoSrc: "/showcase/short-keynote.mp4",
+    objPos: "object-[55%_center]",
+    cues: ["Laughter detected", "Expression peak", "High share velocity"],
   },
   {
-    id: "vad",
-    step: "03",
-    title: "Jump-Cut & Filler Pruning",
-    latency: "0.3s waveform pass",
-    summary:
-      "Silero VAD + token disfluency pruning removes dead air (>350ms) and 'um/uh' fillers, remapping every subtitle word timestamp onto a compacted timeline with 12ms cosine fades.",
-    code: `{
-  "remove_fillers": ["um", "uh", "erm"],
-  "min_silence_ms": 350,
-  "keep_intervals_sec": [[34.20, 39.84], [40.62, 48.10], [48.95, 56.80]],
-  "dead_air_saved_sec": 4.82,
-  "audio_splice_fade": "12ms_cosine"
-}`,
+    prompt: "Contrarian creator frameworks & studio insights",
+    matches: 5,
+    topScore: 95,
+    timecode: "41:05 – 41:31",
+    quote:
+      "90% of video tools fail because they read transcripts like a text document and ignore visual energy.",
+    videoSrc: "/showcase/short-creator.mp4",
+    objPos: "object-[58%_center]",
+    cues: ["Contrarian opener", "Gesture shift", "Debate hook"],
+  },
+];
+
+const TRUST_LOGOS = [
+  "FOUNDERS UNCUT",
+  "RIVERLINE MEDIA",
+  "SIGNAL LABS",
+  "APEX PODCASTS",
+  "NORTHSTAR VC",
+  "VOXEL NETWORK",
+  "CREATOR OS",
+  "MERIDIAN PRESS",
+];
+
+const FAQ_ITEMS = [
+  {
+    q: "How does ClipForge differ from standard transcript-based clippers?",
+    a: "Legacy clippers only slice text transcripts—often cutting mid-gesture or missing visual reveals and laughter. ClipForge fuses 16 kHz acoustic vocal prosody, active speaker face tracking, and Gemini narrative scoring in one pass.",
   },
   {
-    id: "reframe",
-    step: "04",
-    title: "EMA 9:16 Speaker Tracking",
-    latency: "Real-time 180 fps",
-    summary:
-      "Tracks active speaker lip/motion centroids and applies Exponential Moving Average (α=0.16) + 7% dead-zone hysteresis so vertical pans look like a human camera operator.",
-    code: `{
-  "output_aspect": "9:16",
-  "resolution": "1080x1920",
-  "camera_solver": "ema_deadzone_hysteresis",
-  "alpha": 0.16,
-  "deadzone_pct": 7.0,
-  "opening_hook_zoom": "1.08x -> 1.00x (2.4s ease-out)"
-}`,
+    q: "Does AI Voice Dubbing preserve original studio room tone and music?",
+    a: "Yes. Our pipeline separates the vocal stem from background ambience and music before synthesizing localized speech, remixing the dubbed track cleanly over your original studio audio in 28+ languages.",
   },
   {
-    id: "encode",
-    step: "05",
-    title: "Single-Pass Compositing & Dubbing",
-    latency: "4× lower GPU COGS",
-    summary:
-      "Compiles crop, B-roll V2 overlays, animated word-level captions, and stem-separated multilingual AI voice dubbing into a single H.264/AAC encode—zero intermediate temp files.",
-    code: `{
-  "encoder": "h264_nvenc_single_pass",
-  "caption_preset": "hormozi_emerald_pop",
-  "dubbing": {
-    "enabled": true,
-    "targets": ["es-MX", "hi-IN", "ja-JP"],
-    "ambient_stem_attenuation_db": -15.0
+    q: "Can our video editors finish sequences in Premiere Pro or DaVinci Resolve?",
+    a: "Every clip can be refined inside our browser NLE Studio (word-level transcript cuts, 56+ caption presets, 12 layouts, LUTs) or exported as non-destructive XML timelines for Adobe Premiere Pro and DaVinci Resolve.",
+  },
+  {
+    q: "What security and storage controls are included for Enterprise teams?",
+    a: "Enterprise workspaces include Bring-Your-Own S3/GCS bucket mounting, VPC peering, SAML SSO, role-based access control, and Zero Data Retention mode.",
+  },
+];
+
+export default function LandingPage() {
+  const router = useRouter();
+  const [heroUrl, setHeroUrl] = useState("");
+  const [selectedPrompt, setSelectedPrompt] = useState(0);
+  const [reframeMode, setReframeMode] = useState<"split" | "speaker">("speaker");
+  const [annual, setAnnual] = useState(true);
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+
+  function handleHeroSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (heroUrl.trim()) {
+      router.push(`/studio?url=${encodeURIComponent(heroUrl.trim())}`);
+    } else {
+      router.push("/studio?demo=1");
+    }
   }
-}`,
-  },
-];
 
-const MARQUEE_ITEMS = [
-  "PODCAST NETWORKS",
-  "B2B SAAS MARKETING",
-  "MEDIA CONGLOMERATES",
-  "CREATOR AGENCIES",
-  "VENTURE STUDIOS",
-  "KEYNOTE & EVENTS",
-  "EDTECH PLATFORMS",
-  "GLOBAL BROADCASTERS",
-];
-
-export default function EnterpriseLandingPage() {
-  const [activeStage, setActiveStage] = useState(0);
-  const [annualBilling, setAnnualBilling] = useState(true);
+  const activePromptItem = CLIP_ANYTHING_PROMPTS[selectedPrompt];
 
   return (
-    <div className="relative min-h-screen bg-[#040711] text-slate-100 selection:bg-indigo-500/30 selection:text-indigo-200 overflow-hidden">
-      {/* Ambient Dynamic Aurora Light Fields */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden z-0"
-      >
-        <div className="animate-aurora absolute -top-44 left-[8%] h-[520px] w-[520px] rounded-full bg-indigo-600/20 blur-[135px]" />
-        <div className="animate-aurora-delayed absolute top-[18%] right-[6%] h-[460px] w-[460px] rounded-full bg-purple-600/18 blur-[140px]" />
-        <div className="animate-aurora absolute bottom-[-10%] left-[32%] h-[440px] w-[540px] rounded-full bg-cyan-500/12 blur-[140px]" />
-        <div className="absolute inset-0 bg-studio-grid opacity-65" />
-      </div>
+    <div className="relative min-h-screen bg-[#09090B] text-zinc-100 selection:bg-zinc-700 selection:text-white">
+      {/* Restrained Monochrome & Emerald Antigravity Particle Field */}
+      <AntigravityCanvas />
 
-      {/* Sticky Enterprise Glass Navbar */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/70 bg-[#040711]/75 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-6 h-18 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-500 to-cyan-400 flex items-center justify-center font-black text-sm text-slate-950 shadow-lg shadow-indigo-500/25">
-              CF
-            </div>
-            <span className="font-bold text-lg tracking-tight text-white">
-              ClipForge <span className="text-indigo-400">AI</span>
-            </span>
-            <span className="hidden md:inline-flex items-center gap-1.5 ml-2 text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              SOC2 Ready • 99.98% SLA
-            </span>
-          </div>
+      {/* Shared Enterprise Navigation */}
+      <SiteNavbar />
 
-          <nav className="hidden lg:flex items-center gap-7 text-sm text-slate-300">
-            <a href="#capabilities" className="hover:text-white transition">
-              Capabilities
-            </a>
-            <a href="#pipeline" className="hover:text-white transition">
-              DAG Architecture
-            </a>
-            <a href="#roi" className="hover:text-white transition">
-              ROI Calculator
-            </a>
-            <a href="#pricing" className="hover:text-white transition">
-              Enterprise Pricing
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-3">
-            <Link
-              href="/studio"
-              className="hidden sm:inline-flex text-xs font-medium text-slate-300 hover:text-white transition px-3 py-2"
-            >
-              Live Demo
-            </Link>
-            <Link
-              href="/studio"
-              className="btn-shimmer px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-cyan-500 text-xs sm:text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:brightness-110 transition"
-            >
-              Launch AI Studio →
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
       <main className="relative z-10">
         {/* HERO SECTION */}
-        <section className="max-w-7xl mx-auto px-6 pt-16 pb-20 text-center space-y-8">
-          {/* Announcement Pill */}
-          <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/40 backdrop-blur-md text-xs text-indigo-200 shadow-lg shadow-indigo-500/10 hover:border-indigo-400/60 transition">
-            <span className="px-2 py-0.5 rounded-full bg-indigo-500 text-[10px] font-bold uppercase tracking-wider text-white">
-              New v2.4
-            </span>
-            <span>
-              Multimodal Gemini Virality Engine + Stem-Separated Voice Dubbing
-            </span>
+        <section className="max-w-7xl mx-auto px-6 pt-16 pb-20 space-y-12">
+          <div className="max-w-3xl mx-auto text-center space-y-6">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-white/[0.09] bg-[#111114] text-xs font-medium text-zinc-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span>AI Video Repurposing &amp; NLE Studio</span>
+            </div>
+
+            <h1 className="heading-display text-4xl sm:text-6xl lg:text-[66px] font-bold text-zinc-50">
+              1 long video, 10 viral clips.{" "}
+              <span className="block sm:inline text-zinc-500">
+                Create 10x faster.
+              </span>
+            </h1>
+
+            <p className="text-base sm:text-lg text-zinc-400 max-w-2xl mx-auto leading-relaxed">
+              Turn podcasts, interviews, and keynotes into publish-ready
+              vertical shorts—with 9:16 active speaker reframing,{" "}
+              {CAPTION_STYLES.length}+ live caption presets, transcript cutting,
+              and 28-language voice dubbing.
+            </p>
+
+            {/* Clean Architectural Input Bar */}
+            <form
+              onSubmit={handleHeroSubmit}
+              className="max-w-2xl mx-auto pt-1"
+            >
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-xl border border-white/[0.12] bg-[#111114] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.65)] focus-within:border-zinc-500 transition">
+                <div className="flex items-center gap-2.5 flex-1 px-3 py-2">
+                  <Link2 className="w-4 h-4 text-zinc-500 shrink-0" />
+                  <input
+                    type="text"
+                    value={heroUrl}
+                    onChange={(e) => setHeroUrl(e.target.value)}
+                    placeholder="Drop a video link or try our sample podcast..."
+                    className="w-full bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <MagneticButton
+                    type="submit"
+                    variant="primary"
+                    className="h-10 px-4 text-[13px]"
+                  >
+                    Get free clips
+                  </MagneticButton>
+                  <MagneticButton
+                    href="/studio"
+                    variant="glass"
+                    className="h-10 px-4 text-[13px]"
+                  >
+                    Upload file
+                  </MagneticButton>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-zinc-500 mt-3.5">
+                <span>Free 90-minute trial</span>
+                <span>·</span>
+                <span>No credit card required</span>
+                <span>·</span>
+                <span className="text-zinc-400">
+                  4.9/5 across 14,000+ creator &amp; enterprise teams
+                </span>
+              </div>
+            </form>
           </div>
 
-          {/* Headline */}
-          <h1 className="max-w-5xl mx-auto text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight leading-[1.06] text-white">
-            Turn Long-Form Video Into{" "}
-            <span className="animate-gradient-text bg-gradient-to-r from-indigo-400 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">
-              Global Viral Shorts
-            </span>{" "}
-            Automatically.
-          </h1>
-
-          <p className="max-w-2xl mx-auto text-base sm:text-lg text-slate-300/90 leading-relaxed">
-            Enterprise-grade multimodal AI that scores narrative hooks, tracks
-            active speakers in <code className="text-indigo-300">9:16</code>,
-            strips dead air, burns animated word captions, injects semantic
-            B-roll, and dubs voices into 28+ languages in a single render pass.
-          </p>
-
-          {/* Hero CTAs */}
-          <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
-            <Link
-              href="/studio"
-              className="btn-shimmer px-7 py-4 rounded-2xl bg-gradient-to-r from-indigo-600 via-purple-600 to-cyan-500 text-sm sm:text-base font-bold text-white shadow-[0_12px_40px_-8px_rgba(99,102,241,0.65)] hover:scale-[1.02] active:scale-[0.99] transition"
-            >
-              Open Interactive Studio Free →
-            </Link>
-            <a
-              href="#pipeline"
-              className="px-7 py-4 rounded-2xl border border-slate-700/90 hover:border-indigo-400/60 bg-slate-900/70 backdrop-blur-md text-sm sm:text-base font-semibold text-slate-200 hover:text-white transition"
-            >
-              Inspect DAG Architecture
-            </a>
-          </div>
-
-          {/* Interactive Live Simulator right inside the Hero */}
-          <div className="pt-8 text-left">
+          <RevealOnScroll delayMs={80}>
             <InteractiveHeroDemo />
-          </div>
+          </RevealOnScroll>
         </section>
 
-        {/* INFINITE MARQUEE + KPI STRIP */}
-        <section className="border-y border-slate-800/80 bg-slate-950/60 py-10 space-y-10">
+        {/* TRUST MARQUEE */}
+        <section className="border-y border-white/[0.07] bg-[#0C0C0F]/80 backdrop-blur-md py-10 space-y-7">
+          <p className="text-center text-[11px] font-medium uppercase tracking-[0.2em] text-zinc-500">
+            Trusted by production teams at leading podcasts, agencies &amp;
+            enterprises
+          </p>
+
           <div className="overflow-hidden">
-            <div className="animate-marquee gap-12 items-center">
-              {[...MARQUEE_ITEMS, ...MARQUEE_ITEMS].map((item, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center gap-4 text-xs font-bold tracking-[0.22em] text-slate-500 hover:text-indigo-300 transition whitespace-nowrap"
+            <div className="animate-marquee gap-16 items-center">
+              {[...TRUST_LOGOS, ...TRUST_LOGOS].map((name, i) => (
+                <span
+                  key={i}
+                  className="text-xs font-semibold tracking-[0.18em] text-zinc-500 hover:text-zinc-200 transition whitespace-nowrap"
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-500/70" />
-                  {item}
-                </div>
+                  {name}
+                </span>
               ))}
             </div>
           </div>
-
-          <div className="max-w-7xl mx-auto px-6 grid grid-cols-2 lg:grid-cols-4 gap-6">
-            {[
-              ["10.4×", "Faster Short-Form Output", "vs. Adobe Premiere + manual subs"],
-              ["+94%", "3-Second Scroll-Stop Lift", "with kinetic zoom & AI hook banners"],
-              ["<$0.18", "Compute COGS / Source Hr", "via single-pass FFmpeg filtergraph"],
-              ["28+", "Neural Voice Dub Languages", "preserving room tone & music stems"],
-            ].map(([stat, label, sub]) => (
-              <div
-                key={label}
-                className="rounded-2xl border border-slate-800/70 bg-slate-900/40 p-5 hover:border-indigo-500/40 transition group"
-              >
-                <div className="text-3xl sm:text-4xl font-black bg-gradient-to-r from-white via-indigo-200 to-cyan-300 bg-clip-text text-transparent group-hover:scale-[1.03] origin-left transition-transform">
-                  {stat}
-                </div>
-                <div className="text-sm font-semibold text-slate-200 mt-1.5">
-                  {label}
-                </div>
-                <div className="text-xs text-slate-400 mt-0.5">{sub}</div>
-              </div>
-            ))}
-          </div>
         </section>
 
-        {/* INTERACTIVE BENTO GRID OF 6 AI VIDEO OPERATIONS */}
+        {/* BEFORE / AFTER COMPARISON SLIDER & CUSTOMER PROOF */}
+        <section className="max-w-7xl mx-auto px-6 pt-24 pb-12 space-y-14">
+          <RevealOnScroll>
+            <div className="max-w-2xl mx-auto text-center space-y-3">
+              <span className="text-xs font-medium uppercase tracking-wider text-zinc-500">
+                Before &amp; After
+              </span>
+              <h2 className="heading-section text-3xl sm:text-5xl font-bold text-zinc-100">
+                From flat Zoom recording to{" "}
+                <span className="text-zinc-500">publish-ready short.</span>
+              </h2>
+            </div>
+          </RevealOnScroll>
+
+          <RevealOnScroll delayMs={80}>
+            <BeforeAfterSlider />
+          </RevealOnScroll>
+
+          <RevealOnScroll delayMs={120}>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-4">
+              {[
+                {
+                  metric: "+18.4M",
+                  label: "Monthly organic views",
+                  quote:
+                    "Switching to ClipForge's 9:16 active speaker reframe and Mozi presets doubled our Reels completion rate in two weeks.",
+                  author: "Elena Rostova",
+                  role: "Head of Video · Founders Uncut",
+                },
+                {
+                  metric: "26 hrs/wk",
+                  label: "Saved per editor",
+                  quote:
+                    "Our team used to spend 6 hours per podcast episode in Premiere. Now we extract 12 shorts and export XML in 3 minutes.",
+                  author: "Marcus Vance",
+                  role: "Creative Director · Apex Media",
+                },
+                {
+                  metric: "5× reach",
+                  label: "Via stem-mixed dubbing",
+                  quote:
+                    "Launching Spanish, Hindi, and Japanese Shorts channels from our existing archive added 420K subscribers.",
+                  author: "Rohan Mehta",
+                  role: "VP Growth · Signal Labs",
+                },
+              ].map((item) => (
+                <SpotlightCard key={item.author} className="p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="tabular-nums text-2xl font-bold text-zinc-100">
+                        {item.metric}
+                      </div>
+                      <div className="text-xs font-medium text-emerald-400">
+                        {item.label}
+                      </div>
+                    </div>
+                    <TrendingUp className="w-4 h-4 text-zinc-500" />
+                  </div>
+                  <p className="text-[13px] text-zinc-400 leading-relaxed">
+                    &ldquo;{item.quote}&rdquo;
+                  </p>
+                  <div className="pt-3 border-t border-white/[0.07] text-xs">
+                    <div className="font-medium text-zinc-200 flex items-center gap-1.5">
+                      {item.author}
+                      <CheckCircle2 className="w-3.5 h-3.5 text-zinc-400" />
+                    </div>
+                    <div className="text-[11px] text-zinc-500">{item.role}</div>
+                  </div>
+                </SpotlightCard>
+              ))}
+            </div>
+          </RevealOnScroll>
+        </section>
+
+        {/* 56+ LIVE CAPTION PRESETS & 12 LAYOUTS */}
         <section
-          id="capabilities"
+          id="styles-wall"
+          className="max-w-7xl mx-auto px-6 py-24 space-y-10"
+        >
+          <RevealOnScroll>
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+              <div className="max-w-2xl space-y-2.5">
+                <span className="text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  {CAPTION_STYLES.length} Caption Presets · 12 Framing Layouts ·
+                  6 Color LUTs
+                </span>
+                <h2 className="heading-section text-3xl sm:text-5xl font-bold text-zinc-100">
+                  Every creator aesthetic,{" "}
+                  <span className="text-zinc-500">ready in one click.</span>
+                </h2>
+              </div>
+              <MagneticButton
+                href="/studio"
+                variant="primary"
+                className="h-9 px-4 text-xs shrink-0"
+              >
+                Open in Studio →
+              </MagneticButton>
+            </div>
+          </RevealOnScroll>
+
+          <RevealOnScroll delayMs={80}>
+            <StylesWallShowcase mode="landing" />
+          </RevealOnScroll>
+        </section>
+
+        {/* CLIPANYTHING MULTIMODAL SEARCH */}
+        <section
+          id="clip-anything"
           className="max-w-7xl mx-auto px-6 py-24 space-y-12"
         >
-          <div className="max-w-3xl space-y-3">
-            <span className="text-xs font-mono uppercase tracking-widest text-indigo-400">
-              Composable Multimodal Suite
-            </span>
-            <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
-              Six AI Post-Production Engines.{" "}
-              <span className="text-slate-400">One Unified Render Pass.</span>
-            </h2>
-            <p className="text-slate-400 text-base">
-              Hover any module below to preview how ClipForge transforms raw
-              long-form recordings into high-retention vertical assets.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-            {/* Card 1: Multimodal Virality Scoring (7 cols) */}
-            <SpotlightCard
-              className="md:col-span-7 p-7 flex flex-col justify-between space-y-6"
-              spotlightColor="rgba(99, 102, 241, 0.25)"
-            >
-              <div className="space-y-2">
-                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
-                  01 • MULTIMODAL DISCOVERY
-                </span>
-                <h3 className="text-2xl font-bold text-white pt-1">
-                  Acoustic Prosody + Gemini Narrative Scoring
-                </h3>
-                <p className="text-sm text-slate-400 leading-relaxed">
-                  Pure transcript clippers miss laughter, desk slams, and visual
-                  reveals. Our engine fuses 16 kHz RMS vocal excitement peaks
-                  with LLM story-arc analysis to rank standalone viral moments.
-                </p>
-              </div>
-
-              {/* Hover-reactive 4-metric score bars */}
-              <div className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4 space-y-3">
-                {[
-                  ["Opening 3s Hook Strength", "98%", "w-[82%] group-hover:w-[98%] from-indigo-500 to-cyan-400"],
-                  ["Standalone Narrative Clarity", "95%", "w-[76%] group-hover:w-[95%] from-purple-500 to-indigo-400"],
-                  ["Emotional & Tactical Density", "96%", "w-[79%] group-hover:w-[96%] from-fuchsia-500 to-purple-400"],
-                  ["Retention Cadence & Pacing", "97%", "w-[80%] group-hover:w-[97%] from-emerald-500 to-teal-300"],
-                ].map(([label, score, barCls]) => (
-                  <div key={label} className="space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-300">{label}</span>
-                      <span className="font-mono font-bold text-emerald-300">
-                        {score}
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full bg-gradient-to-r transition-all duration-700 ease-out ${barCls}`}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </SpotlightCard>
-
-            {/* Card 2: Smart 9:16 Active Speaker Reframing (5 cols) */}
-            <SpotlightCard
-              className="md:col-span-5 p-7 flex flex-col justify-between space-y-6"
-              spotlightColor="rgba(56, 189, 248, 0.24)"
-            >
-              <div className="space-y-2">
-                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                  02 • CINEMA VISION
-                </span>
-                <h3 className="text-2xl font-bold text-white pt-1">
-                  EMA-Smoothed 9:16 Speaker Tracking
-                </h3>
-                <p className="text-sm text-slate-400 leading-relaxed">
-                  Dead-zone hysteresis prevents robotic frame jitter—gliding
-                  smoothly only when the active speaker shifts across the studio.
-                </p>
-              </div>
-
-              {/* Hover slides the 9:16 tracking frame from Speaker 1 to Speaker 2 */}
-              <div className="relative h-40 rounded-2xl border border-slate-800 bg-slate-950/90 overflow-hidden flex items-center justify-around px-6">
-                <div className="h-14 w-14 rounded-full bg-sky-500/30 border border-sky-400 flex items-center justify-center text-xs font-bold text-sky-200">
-                  HOST
-                </div>
-                <div className="h-14 w-14 rounded-full bg-purple-500/30 border border-purple-400 flex items-center justify-center text-xs font-bold text-purple-200">
-                  GUEST
-                </div>
-                <div className="absolute top-2.5 bottom-2.5 left-[14%] group-hover:left-[54%] w-[32%] rounded-xl border-2 border-cyan-400 bg-cyan-400/10 shadow-[0_0_30px_rgba(34,211,238,0.3)] transition-all duration-700 ease-in-out flex items-end justify-center pb-1.5">
-                  <span className="text-[9px] font-mono text-cyan-200 bg-slate-950/90 px-1.5 py-0.5 rounded">
-                    9:16 TRACK
-                  </span>
-                </div>
-              </div>
-            </SpotlightCard>
-
-            {/* Card 3: Jump-Cut Silence & Filler Removal (4 cols) */}
-            <SpotlightCard
-              className="md:col-span-4 p-7 flex flex-col justify-between space-y-6"
-              spotlightColor="rgba(16, 185, 129, 0.22)"
-            >
-              <div className="space-y-2">
-                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                  03 • AUTO JUMP-CUT
-                </span>
-                <h3 className="text-xl font-bold text-white pt-1">
-                  Silence &amp; Disfluency Pruner
-                </h3>
-                <p className="text-sm text-slate-400">
-                  Hover to collapse dead pauses (&gt;350ms) and &ldquo;um/uh&rdquo;
-                  fillers with click-free cosine crossfades.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4 flex items-center gap-1.5 h-24">
-                <div className="flex-1 h-12 rounded-lg bg-indigo-500/40 border border-indigo-400/50" />
-                <div className="w-10 group-hover:w-0 overflow-hidden transition-all duration-500 h-12 rounded-lg bg-rose-500/30 border border-rose-500/50 group-hover:border-0 flex items-center justify-center text-[10px] font-mono text-rose-200">
-                  um..
-                </div>
-                <div className="flex-1 h-14 rounded-lg bg-indigo-500/40 border border-indigo-400/50" />
-                <div className="w-8 group-hover:w-0 overflow-hidden transition-all duration-500 h-12 rounded-lg bg-rose-500/30 border border-rose-500/50 group-hover:border-0 flex items-center justify-center text-[10px] font-mono text-rose-200">
-                  0.9s
-                </div>
-                <div className="flex-1 h-10 rounded-lg bg-emerald-500/40 border border-emerald-400/50" />
-              </div>
-            </SpotlightCard>
-
-            {/* Card 4: Word-Level Captions (4 cols) */}
-            <SpotlightCard
-              className="md:col-span-4 p-7 flex flex-col justify-between space-y-6"
-              spotlightColor="rgba(217, 70, 239, 0.22)"
-            >
-              <div className="space-y-2">
-                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/30">
-                  04 • KINETIC SUBTITLES
-                </span>
-                <h3 className="text-xl font-bold text-white pt-1">
-                  Word-by-Word Karaoke Pop
-                </h3>
-                <p className="text-sm text-slate-400">
-                  Frame-accurate active-word pill highlights positioned safely
-                  above TikTok, Reels, and Shorts chrome.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4 h-24 flex items-center justify-center gap-2">
-                <span className="text-sm font-black text-white">SCALE</span>
-                <span className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-emerald-400 to-cyan-300 text-slate-950 text-sm font-black shadow-lg shadow-emerald-500/30 group-hover:-translate-y-1.5 group-hover:scale-110 transition-transform duration-300">
-                  10× FASTER
-                </span>
-                <span className="text-sm font-black text-white">TODAY</span>
-              </div>
-            </SpotlightCard>
-
-            {/* Card 5: 3s Hooks & Semantic B-Roll (4 cols) */}
-            <SpotlightCard
-              className="md:col-span-4 p-7 flex flex-col justify-between space-y-6"
-              spotlightColor="rgba(250, 204, 21, 0.20)"
-            >
-              <div className="space-y-2">
-                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                  05 • RETENTION LAYER
-                </span>
-                <h3 className="text-xl font-bold text-white pt-1">
-                  3s Hooks &amp; Semantic B-Roll
-                </h3>
-                <p className="text-sm text-slate-400">
-                  Auto-injects opening headline banners, punch-in zooms, and V2
-                  data/stock cutaways during static spans.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-slate-800 bg-slate-950/80 p-3.5 h-24 flex flex-col justify-center gap-1.5 font-mono text-[10px]">
-                <div className="rounded bg-amber-500/20 border border-amber-400/40 px-2 py-1 text-amber-200 w-3/4 group-hover:translate-x-2 transition-transform">
-                  V3: 3S HOOK BANNER
-                </div>
-                <div className="rounded bg-cyan-500/20 border border-cyan-400/40 px-2 py-1 text-cyan-200 w-2/3 self-end group-hover:-translate-x-2 transition-transform">
-                  V2: AI B-ROLL OVERLAY
-                </div>
-                <div className="rounded bg-slate-800 px-2 py-1 text-slate-300 w-full">
-                  V1: 9:16 TRACKED CAMERA
-                </div>
-              </div>
-            </SpotlightCard>
-
-            {/* Card 6: Global Stem-Separated Voice Dubbing + Enterprise API (12 cols) */}
-            <SpotlightCard
-              className="md:col-span-12 p-7 sm:p-9"
-              spotlightColor="rgba(168, 85, 247, 0.24)"
-              enableTilt={false}
-            >
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-7 space-y-3">
-                  <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30">
-                    06 • GLOBAL DISTRIBUTION &amp; REST API
-                  </span>
-                  <h3 className="text-2xl sm:text-3xl font-bold text-white pt-1">
-                    Stem-Separated Neural Voice Cloning &amp; Multilingual Dubbing
-                  </h3>
-                  <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
-                    Split original vocals from room tone and background music,
-                    translate idioms with syllable-duration constraints, and
-                    synthesize localized speaker voices across Spanish, French,
-                    Hindi, Japanese, Portuguese, and Arabic—via Studio UI or
-                    webhook-driven REST API.
-                  </p>
-                </div>
-
-                <div className="lg:col-span-5 flex flex-wrap gap-2.5 justify-start lg:justify-end">
-                  {[
-                    ["🇺🇸", "English (Source)"],
-                    ["🇪🇸", "Español (MX/ES)"],
-                    ["🇫🇷", "Français"],
-                    ["🇮🇳", "हिन्दी (Devanagari)"],
-                    ["🇯🇵", "日本語 (CJK)"],
-                    ["🇧🇷", "Português"],
-                  ].map(([flag, name]) => (
-                    <span
-                      key={name}
-                      className="px-3.5 py-2 rounded-xl border border-slate-800 hover:border-purple-400/60 bg-slate-950/80 text-xs font-medium text-slate-200 flex items-center gap-2 hover:-translate-y-0.5 transition"
-                    >
-                      <span>{flag}</span>
-                      <span>{name}</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </SpotlightCard>
-          </div>
-        </section>
-
-        {/* INTERACTIVE 5-STAGE PIPELINE ARCHITECTURE EXPLORER */}
-        <section
-          id="pipeline"
-          className="border-y border-slate-800/80 bg-slate-950/55 py-24"
-        >
-          <div className="max-w-7xl mx-auto px-6 space-y-12">
-            <div className="max-w-3xl space-y-3">
-              <span className="text-xs font-mono uppercase tracking-widest text-cyan-400">
-                Under the Hood
+          <RevealOnScroll>
+            <div className="max-w-2xl space-y-2.5">
+              <span className="text-xs font-medium uppercase tracking-wider text-emerald-400">
+                ClipAnything™ Multimodal Search
               </span>
-              <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
-                Interactive Multimodal DAG Explorer
+              <h2 className="heading-section text-3xl sm:text-5xl font-bold text-zinc-100">
+                Query raw footage with{" "}
+                <span className="text-zinc-500">natural language.</span>
               </h2>
-              <p className="text-slate-400">
-                Inspect how every video job compiles into an intermediate{" "}
-                <code className="text-indigo-300">TimelineManifest</code> before
-                executing a single lossless FFmpeg encode.
+              <p className="text-zinc-400 text-base leading-relaxed">
+                Analyze visual reactions, vocal prosody peaks, and spoken
+                narrative together across hours of recordings.
               </p>
             </div>
+          </RevealOnScroll>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Stage Selector Buttons */}
-              <div className="lg:col-span-5 space-y-3">
-                {PIPELINE_STAGES.map((s, idx) => {
-                  const active = activeStage === idx;
+          <RevealOnScroll delayMs={100}>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+              <div className="lg:col-span-5 space-y-2.5">
+                {CLIP_ANYTHING_PROMPTS.map((item, idx) => {
+                  const active = selectedPrompt === idx;
                   return (
                     <button
-                      key={s.id}
-                      onClick={() => setActiveStage(idx)}
-                      className={`w-full text-left rounded-2xl border p-4 transition-all cursor-pointer ${
+                      key={item.prompt}
+                      onClick={() => setSelectedPrompt(idx)}
+                      className={`w-full text-left rounded-xl border p-4 transition cursor-pointer space-y-1.5 ${
                         active
-                          ? "border-indigo-500 bg-indigo-950/30 shadow-lg shadow-indigo-500/10"
-                          : "border-slate-800/90 bg-slate-900/40 hover:border-slate-700"
+                          ? "border-zinc-300 bg-[#16161A]"
+                          : "border-white/[0.08] bg-[#111114] hover:border-white/[0.18]"
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`text-xs font-mono px-2 py-0.5 rounded-md ${
-                              active
-                                ? "bg-indigo-500 text-white"
-                                : "bg-slate-800 text-slate-400"
-                            }`}
-                          >
-                            {s.step}
-                          </span>
-                          <span className="font-semibold text-sm sm:text-base text-white">
-                            {s.title}
-                          </span>
-                        </div>
-                        <span className="text-[11px] font-mono text-emerald-400">
-                          {s.latency}
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-zinc-500">Query</span>
+                        <span className="tabular-nums font-medium text-emerald-400">
+                          {item.matches} matches
                         </span>
                       </div>
+                      <p className="text-sm font-medium text-zinc-100">
+                        &ldquo;{item.prompt}&rdquo;
+                      </p>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Active Stage Inspector Card */}
-              <div className="lg:col-span-7 rounded-3xl border border-slate-800 bg-[#070b18] p-6 sm:p-8 space-y-5 shadow-2xl">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-                  <div>
-                    <span className="text-xs font-mono text-indigo-400">
-                      STAGE {PIPELINE_STAGES[activeStage].step} TELEMETRY
-                    </span>
-                    <h3 className="text-xl font-bold text-white mt-0.5">
-                      {PIPELINE_STAGES[activeStage].title}
-                    </h3>
+              <SpotlightCard className="lg:col-span-7 p-6">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 items-center">
+                  <div className="sm:col-span-5">
+                    <div className="aspect-[9/16] max-w-[220px] mx-auto rounded-xl overflow-hidden border border-white/15 relative bg-black">
+                      <video
+                        key={activePromptItem.videoSrc}
+                        src={activePromptItem.videoSrc}
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                        className={`w-full h-full object-cover ${activePromptItem.objPos}`}
+                      />
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30" />
+                      <div className="absolute top-3 left-3 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-xs font-bold text-emerald-400 tabular-nums">
+                        {activePromptItem.topScore} score
+                      </div>
+                      <div className="absolute bottom-3 inset-x-3 text-[11px] font-mono text-zinc-300">
+                        {activePromptItem.timecode}
+                      </div>
+                    </div>
                   </div>
-                  <span className="text-xs font-mono px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                    {PIPELINE_STAGES[activeStage].latency}
-                  </span>
+
+                  <div className="sm:col-span-7 space-y-5">
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-medium text-zinc-500">
+                        Matched segment
+                      </span>
+                      <p className="text-[15px] font-medium text-zinc-100 leading-relaxed">
+                        &ldquo;{activePromptItem.quote}&rdquo;
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {activePromptItem.cues.map((cue) => (
+                        <span
+                          key={cue}
+                          className="px-2.5 py-1 rounded-md bg-[#09090B] border border-white/[0.08] text-xs text-zinc-300"
+                        >
+                          {cue}
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 pt-3 border-t border-white/[0.07] text-center">
+                      {[
+                        ["98", "Hook"],
+                        ["97", "Flow"],
+                        ["96", "Value"],
+                      ].map(([val, lbl]) => (
+                        <div
+                          key={lbl}
+                          className="rounded-lg bg-[#09090B] border border-white/[0.06] p-2.5"
+                        >
+                          <div className="tabular-nums text-sm font-semibold text-zinc-100">
+                            {val}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">{lbl}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </SpotlightCard>
+            </div>
+          </RevealOnScroll>
+        </section>
+
+        {/* CORE CAPABILITIES BENTO */}
+        <section
+          id="features"
+          className="border-t border-white/[0.07] bg-[#0C0C0F]/80 py-24"
+        >
+          <div className="max-w-7xl mx-auto px-6 space-y-12">
+            <RevealOnScroll>
+              <div className="max-w-2xl space-y-2.5">
+                <span className="text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  Post-Production Engine
+                </span>
+                <h2 className="heading-section text-3xl sm:text-5xl font-bold text-zinc-100">
+                  Every edit a pro editor makes,{" "}
+                  <span className="text-zinc-500">automated.</span>
+                </h2>
+              </div>
+            </RevealOnScroll>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <SpotlightCard className="lg:col-span-7 p-7 flex flex-col justify-between space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1.5 max-w-md">
+                    <h3 className="text-lg font-semibold text-zinc-100">
+                      AI Reframe &amp; Split-Screen Layout
+                    </h3>
+                    <p className="text-sm text-zinc-400 leading-relaxed">
+                      Detects active speakers with dead-zone smoothing—switching
+                      cleanly between single-speaker close-ups and 50/50 split
+                      screens.
+                    </p>
+                  </div>
+
+                  <div className="inline-flex rounded-lg bg-[#09090B] p-0.5 border border-white/[0.08] text-xs">
+                    <button
+                      onClick={() => setReframeMode("speaker")}
+                      className={`px-3 py-1 rounded-md font-medium transition cursor-pointer ${
+                        reframeMode === "speaker"
+                          ? "bg-zinc-800 text-zinc-100"
+                          : "text-zinc-400"
+                      }`}
+                    >
+                      Speaker
+                    </button>
+                    <button
+                      onClick={() => setReframeMode("split")}
+                      className={`px-3 py-1 rounded-md font-medium transition cursor-pointer ${
+                        reframeMode === "split"
+                          ? "bg-zinc-800 text-zinc-100"
+                          : "text-zinc-400"
+                      }`}
+                    >
+                      Split screen
+                    </button>
+                  </div>
                 </div>
 
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  {PIPELINE_STAGES[activeStage].summary}
-                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                  <div className="sm:col-span-8 relative aspect-video rounded-xl overflow-hidden border border-white/10 bg-black">
+                    <video
+                      src="/showcase/podcast-wide.mp4"
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      className="w-full h-full object-cover"
+                    />
+                    {reframeMode === "speaker" ? (
+                      <div className="pointer-events-none absolute top-2.5 bottom-2.5 left-[65%] w-[32%] rounded-lg border-2 border-emerald-400 bg-emerald-400/[0.05]" />
+                    ) : (
+                      <>
+                        <div className="pointer-events-none absolute top-2.5 bottom-2.5 left-[3%] w-[32%] rounded-lg border-2 border-zinc-200 bg-white/[0.05]" />
+                        <div className="pointer-events-none absolute top-2.5 bottom-2.5 left-[65%] w-[32%] rounded-lg border-2 border-zinc-200 bg-white/[0.05]" />
+                      </>
+                    )}
+                  </div>
 
-                <pre className="rounded-2xl bg-slate-950 border border-slate-800/90 p-4 overflow-x-auto text-xs font-mono text-indigo-200 leading-relaxed">
-                  <code>{PIPELINE_STAGES[activeStage].code}</code>
-                </pre>
-              </div>
+                  <div className="sm:col-span-4 flex justify-center">
+                    <div className="w-full max-w-[140px] aspect-[9/16] rounded-xl overflow-hidden border border-white/15 bg-black flex flex-col">
+                      {reframeMode === "speaker" ? (
+                        <video
+                          src="/showcase/podcast-wide.mp4"
+                          autoPlay
+                          loop
+                          muted
+                          playsInline
+                          className="w-full h-full object-cover object-[88%_center]"
+                        />
+                      ) : (
+                        <>
+                          <div className="h-1/2 w-full overflow-hidden border-b border-white/20">
+                            <video
+                              src="/showcase/podcast-wide.mp4"
+                              autoPlay
+                              loop
+                              muted
+                              playsInline
+                              className="w-full h-full object-cover object-[14%_25%]"
+                            />
+                          </div>
+                          <div className="h-1/2 w-full overflow-hidden">
+                            <video
+                              src="/showcase/podcast-wide.mp4"
+                              autoPlay
+                              loop
+                              muted
+                              playsInline
+                              className="w-full h-full object-cover object-[88%_25%]"
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </SpotlightCard>
+
+              <SpotlightCard className="lg:col-span-5 p-7 flex flex-col justify-between space-y-6">
+                <div className="space-y-1.5">
+                  <h3 className="text-lg font-semibold text-zinc-100">
+                    Silence Pruning &amp; Transcript Cut
+                  </h3>
+                  <p className="text-sm text-zinc-400 leading-relaxed">
+                    Hover below to preview automatic dead-air (&gt;350ms) and
+                    filler-word removal with cosine audio crossfades.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/[0.08] bg-[#09090B] p-4 space-y-4">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-400">Waveform compaction</span>
+                    <span className="text-emerald-400 font-medium">
+                      -18% dead air
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 h-9">
+                    <div className="flex-1 h-full rounded bg-zinc-800 border border-white/10" />
+                    <div className="w-10 group-hover:w-0 overflow-hidden transition-all duration-500 h-full rounded bg-rose-500/20 border border-rose-500/35 group-hover:border-0 flex items-center justify-center text-[10px] font-mono text-rose-300">
+                      um
+                    </div>
+                    <div className="flex-1 h-full rounded bg-zinc-800 border border-white/10" />
+                    <div className="w-9 group-hover:w-0 overflow-hidden transition-all duration-500 h-full rounded bg-rose-500/20 border border-rose-500/35 group-hover:border-0 flex items-center justify-center text-[10px] font-mono text-rose-300">
+                      0.9s
+                    </div>
+                    <div className="flex-1 h-full rounded bg-zinc-800 border border-white/10" />
+                  </div>
+                </div>
+              </SpotlightCard>
+
+              <SpotlightCard className="lg:col-span-6 p-7 space-y-4">
+                <h3 className="text-lg font-semibold text-zinc-100">
+                  Browser NLE &amp; Command Bar
+                </h3>
+                <p className="text-sm text-zinc-400 leading-relaxed">
+                  Click any word in the transcript to cut it from the timeline,
+                  apply cinema LUTs, or edit layouts via `⌘K` natural-language
+                  commands.
+                </p>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  {[
+                    "Transcript word cutting",
+                    "⌘K command bar",
+                    "Eye-contact alignment",
+                    "-14 LUFS voice isolation",
+                    "Premiere & DaVinci XML",
+                  ].map((pill) => (
+                    <span
+                      key={pill}
+                      className="px-2.5 py-1 rounded-md bg-[#09090B] border border-white/[0.08] text-zinc-300"
+                    >
+                      {pill}
+                    </span>
+                  ))}
+                </div>
+              </SpotlightCard>
+
+              <SpotlightCard className="lg:col-span-6 p-7 space-y-4">
+                <h3 className="text-lg font-semibold text-zinc-100">
+                  Stem-Separated Voice Dubbing (28+ Languages)
+                </h3>
+                <p className="text-sm text-zinc-400 leading-relaxed">
+                  Separates room ambience and music stems from speech so
+                  localized voiceovers preserve your original studio acoustics.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    ["EN", "English"],
+                    ["ES", "Español"],
+                    ["FR", "Français"],
+                    ["HI", "हिन्दी"],
+                    ["JA", "日本語"],
+                    ["PT", "Português"],
+                  ].map(([code, l]) => (
+                    <span
+                      key={l}
+                      className="px-2.5 py-1 rounded-md bg-[#09090B] border border-white/[0.08] text-xs text-zinc-200 inline-flex items-center gap-1.5"
+                    >
+                      <Globe2 className="w-3 h-3 text-zinc-500" />
+                      <span className="font-mono text-[10px] text-zinc-500">
+                        {code}
+                      </span>
+                      <span>{l}</span>
+                    </span>
+                  ))}
+                </div>
+              </SpotlightCard>
             </div>
           </div>
         </section>
 
-        {/* INTERACTIVE ROI CALCULATOR */}
+        {/* ENTERPRISE BENCHMARK TABLE */}
+        <section className="border-t border-white/[0.07] py-24">
+          <div className="max-w-7xl mx-auto px-6 space-y-12">
+            <RevealOnScroll>
+              <div className="max-w-2xl space-y-2.5">
+                <span className="text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  Workflow Comparison
+                </span>
+                <h2 className="heading-section text-3xl sm:text-5xl font-bold text-zinc-100">
+                  Built for production scale.
+                </h2>
+              </div>
+            </RevealOnScroll>
+
+            <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#111114]">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-white/[0.08] text-zinc-400">
+                    <th className="py-4 px-6 font-medium">Capability</th>
+                    <th className="py-4 px-6 font-medium">Manual NLE</th>
+                    <th className="py-4 px-6 font-medium">
+                      Text-only clippers
+                    </th>
+                    <th className="py-4 px-6 font-semibold text-zinc-100 bg-white/[0.03]">
+                      ClipForge
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06] text-zinc-300">
+                  {[
+                    [
+                      "Turnaround per 10 shorts",
+                      "6–8 hours",
+                      "45 mins + fixes",
+                      "Under 2 minutes",
+                    ],
+                    [
+                      "Discovery signal",
+                      "Manual scrubbing",
+                      "Transcript text only",
+                      "Audio prosody + vision + LLM",
+                    ],
+                    [
+                      "9:16 speaker framing",
+                      "Manual keyframes",
+                      "Static center crop",
+                      "Dead-zone smoothed face lock",
+                    ],
+                    [
+                      "Multilingual dubbing",
+                      "External studio",
+                      "Flat TTS overwrite",
+                      "Stem-separated room-tone mix",
+                    ],
+                    [
+                      "NLE handoff & API",
+                      "Native",
+                      "Burned MP4 only",
+                      "Browser NLE + XML + REST API",
+                    ],
+                  ].map(([cap, manual, legacy, cf]) => (
+                    <tr key={cap} className="hover:bg-white/[0.02]">
+                      <td className="py-4 px-6 font-medium text-zinc-100">
+                        {cap}
+                      </td>
+                      <td className="py-4 px-6 text-zinc-500">{manual}</td>
+                      <td className="py-4 px-6 text-zinc-400">{legacy}</td>
+                      <td className="py-4 px-6 font-medium text-emerald-400 bg-white/[0.03]">
+                        ✓ {cf}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        {/* ROI CALCULATOR */}
         <section id="roi" className="max-w-7xl mx-auto px-6 py-24 space-y-10">
-          <div className="max-w-3xl space-y-3">
-            <span className="text-xs font-mono uppercase tracking-widest text-emerald-400">
-              Unit Economics &amp; Scale
+          <div className="max-w-2xl space-y-2.5">
+            <span className="text-xs font-medium uppercase tracking-wider text-zinc-500">
+              Unit Economics
             </span>
-            <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
-              Calculate Your Team&apos;s Production ROI
+            <h2 className="heading-section text-3xl sm:text-5xl font-bold text-zinc-100">
+              Scale output without scaling{" "}
+              <span className="text-zinc-500">editing headcount.</span>
             </h2>
-            <p className="text-slate-400">
-              Adjust your monthly recording hours and target languages to model
-              post-production hours and agency spend eliminated.
-            </p>
           </div>
 
           <RoiCalculator />
         </section>
 
-        {/* ENTERPRISE PRICING TIERS */}
+        {/* PRICING */}
         <section
           id="pricing"
-          className="border-t border-slate-800/80 bg-slate-950/40 py-24"
+          className="border-t border-white/[0.07] bg-[#0C0C0F]/80 py-24"
         >
           <div className="max-w-7xl mx-auto px-6 space-y-12">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6">
-              <div className="space-y-3">
-                <span className="text-xs font-mono uppercase tracking-widest text-purple-400">
-                  Transparent Cloud &amp; API Tiers
-                </span>
-                <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
-                  Built for Solo Creators to Media Enterprises
+              <div className="space-y-2">
+                <h2 className="heading-section text-3xl sm:text-5xl font-bold text-zinc-100">
+                  Predictable pricing.
                 </h2>
+                <p className="text-zinc-400 text-sm">
+                  Start free—upgrade as publishing volume grows.
+                </p>
               </div>
 
-              {/* Billing Toggle */}
-              <div className="inline-flex items-center rounded-2xl border border-slate-800 bg-slate-900/90 p-1.5 self-start">
+              <div className="inline-flex items-center rounded-lg border border-white/[0.09] bg-[#111114] p-0.5 self-start text-xs">
                 <button
-                  onClick={() => setAnnualBilling(false)}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                    !annualBilling
-                      ? "bg-slate-800 text-white"
-                      : "text-slate-400 hover:text-white"
+                  onClick={() => setAnnual(false)}
+                  className={`px-3 py-1.5 rounded-md font-medium transition cursor-pointer ${
+                    !annual ? "bg-zinc-800 text-white" : "text-zinc-400"
                   }`}
                 >
                   Monthly
                 </button>
                 <button
-                  onClick={() => setAnnualBilling(true)}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 cursor-pointer ${
-                    annualBilling
-                      ? "bg-indigo-600 text-white shadow"
-                      : "text-slate-400 hover:text-white"
+                  onClick={() => setAnnual(true)}
+                  className={`px-3 py-1.5 rounded-md font-medium transition flex items-center gap-1.5 cursor-pointer ${
+                    annual ? "bg-zinc-100 text-zinc-950" : "text-zinc-400"
                   }`}
                 >
                   <span>Annual</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-200">
-                    -20%
+                  <span className="text-[10px] font-semibold text-emerald-600">
+                    -25%
                   </span>
                 </button>
               </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Creator Tier */}
               <SpotlightCard className="p-8 flex flex-col justify-between space-y-8">
                 <div className="space-y-4">
-                  <div className="text-sm font-semibold text-slate-300">
-                    Creator Studio
+                  <div className="text-sm font-semibold text-zinc-300">
+                    Starter
                   </div>
                   <div className="flex items-baseline gap-1">
-                    <span className="text-4xl font-black text-white">
-                      ${annualBilling ? 29 : 36}
+                    <span className="tabular-nums text-4xl font-bold text-zinc-100">
+                      ${annual ? 15 : 19}
                     </span>
-                    <span className="text-sm text-slate-400">/ month</span>
+                    <span className="text-sm text-zinc-500">/ mo</span>
                   </div>
-                  <p className="text-xs text-slate-400">
-                    Ideal for podcasters, founders, and YouTube creators scaling
-                    daily vertical shorts.
+                  <p className="text-xs text-zinc-400">
+                    For solo creators publishing daily vertical shorts.
                   </p>
-                  <ul className="space-y-2.5 pt-4 text-xs text-slate-300 border-t border-slate-800">
-                    <li>✓ 15 hours of source video / month</li>
-                    <li>✓ Multimodal Gemini Virality Scoring</li>
-                    <li>✓ Smart 9:16 Speaker Tracking &amp; Jump-Cuts</li>
-                    <li>✓ All 3 Animated Word Caption Presets</li>
-                    <li>✓ 1080p MP4 Export (Zero Watermarks)</li>
+                  <ul className="space-y-2.5 pt-4 border-t border-white/[0.07] text-xs text-zinc-300">
+                    <li>✓ 150 processing minutes / month</li>
+                    <li>✓ ClipAnything™ &amp; Virality Score</li>
+                    <li>✓ {CAPTION_STYLES.length}+ live caption presets</li>
+                    <li>✓ Silence &amp; filler removal</li>
+                    <li>✓ 1080p watermark-free exports</li>
                   </ul>
                 </div>
-                <Link
-                  href="/studio"
-                  className="w-full py-3 rounded-xl border border-slate-700 hover:border-indigo-400 text-center text-xs font-semibold text-white transition"
+                <MagneticButton
+                  href={`/signup?plan=${annual ? "starter_annual" : "starter_monthly"}`}
+                  variant="glass"
+                  className="w-full h-10 text-xs"
                 >
-                  Start Free in Studio
-                </Link>
+                  Start free trial
+                </MagneticButton>
               </SpotlightCard>
 
-              {/* Growth Team Tier (Highlighted) */}
-              <SpotlightCard
-                className="p-8 flex flex-col justify-between space-y-8 border-indigo-500/60 shadow-[0_20px_70px_-15px_rgba(99,102,241,0.35)]"
-                spotlightColor="rgba(129, 140, 248, 0.28)"
-              >
+              <SpotlightCard className="p-8 flex flex-col justify-between space-y-8 border-white/[0.22]">
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-indigo-300">
-                      Growth &amp; Agency
+                    <span className="text-sm font-semibold text-zinc-100">
+                      Pro Team
                     </span>
-                    <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-indigo-500 text-white">
-                      Most Popular
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-zinc-100 text-zinc-950">
+                      Most popular
                     </span>
                   </div>
                   <div className="flex items-baseline gap-1">
-                    <span className="text-4xl font-black text-white">
-                      ${annualBilling ? 79 : 99}
+                    <span className="tabular-nums text-4xl font-bold text-zinc-100">
+                      ${annual ? 39 : 49}
                     </span>
-                    <span className="text-sm text-slate-400">/ month</span>
+                    <span className="text-sm text-zinc-500">/ mo</span>
                   </div>
-                  <p className="text-xs text-slate-400">
-                    For multi-channel teams publishing localized shorts across
-                    global markets.
+                  <p className="text-xs text-zinc-400">
+                    For podcasters, brands, and agencies scaling multi-channel
+                    output.
                   </p>
-                  <ul className="space-y-2.5 pt-4 text-xs text-slate-200 border-t border-slate-800">
-                    <li>✓ 60 hours of source video / month</li>
-                    <li>✓ Stem-Separated AI Voice Dubbing (28+ langs)</li>
-                    <li>✓ 3s Hook Banners &amp; Live AI B-Roll Cutaways</li>
-                    <li>✓ Custom Brand Kits, Fonts &amp; Team Workspaces</li>
-                    <li>✓ Priority GPU Render Queue + Webhooks</li>
+                  <ul className="space-y-2.5 pt-4 border-t border-white/[0.07] text-xs text-zinc-200">
+                    <li>✓ 600 processing minutes / month</li>
+                    <li>✓ All 12 framing layouts &amp; 6 color LUTs</li>
+                    <li>✓ Stem-separated voice dubbing (28+ langs)</li>
+                    <li>✓ Custom brand kits &amp; team seats</li>
+                    <li>✓ Premiere Pro &amp; DaVinci XML export</li>
                   </ul>
                 </div>
-                <Link
-                  href="/studio"
-                  className="btn-shimmer w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-cyan-500 text-center text-xs font-bold text-white shadow-lg shadow-indigo-500/25 transition"
+                <MagneticButton
+                  href={`/signup?plan=${annual ? "pro_annual" : "pro_monthly"}`}
+                  variant="primary"
+                  className="w-full h-10 text-xs"
                 >
-                  Launch Growth Trial →
-                </Link>
+                  Start 7-day Pro trial
+                </MagneticButton>
               </SpotlightCard>
 
-              {/* Enterprise Tier */}
               <SpotlightCard className="p-8 flex flex-col justify-between space-y-8">
                 <div className="space-y-4">
-                  <div className="text-sm font-semibold text-cyan-300">
-                    Enterprise &amp; Media API
+                  <div className="text-sm font-semibold text-zinc-300">
+                    Enterprise &amp; API
                   </div>
                   <div className="flex items-baseline gap-1">
-                    <span className="text-4xl font-black text-white">Custom</span>
+                    <span className="text-4xl font-bold text-zinc-100">
+                      Custom
+                    </span>
                   </div>
-                  <p className="text-xs text-slate-400">
-                    Dedicated GPU worker pools and programmatic DAG APIs for
-                    broadcasters and SaaS platforms.
+                  <p className="text-xs text-zinc-400">
+                    Dedicated GPU queues, custom storage, and headless APIs for
+                    media organizations.
                   </p>
-                  <ul className="space-y-2.5 pt-4 text-xs text-slate-300 border-t border-slate-800">
-                    <li>✓ Unlimited hours + Dedicated L4/H100 Workers</li>
-                    <li>✓ Bring-Your-Own S3 / GCS Bucket &amp; VPC Peering</li>
-                    <li>✓ Zero Data Retention Mode &amp; SOC2 Type II</li>
-                    <li>✓ SAML SSO, RBAC &amp; Custom Retention Models</li>
-                    <li>✓ 99.99% Uptime SLA &amp; Solutions Architect</li>
+                  <ul className="space-y-2.5 pt-4 border-t border-white/[0.07] text-xs text-zinc-300">
+                    <li>✓ Custom volume &amp; dedicated GPU workers</li>
+                    <li>✓ REST webhooks &amp; headless clipping API</li>
+                    <li>✓ S3 / GCS Bring-Your-Own-Storage</li>
+                    <li>✓ SAML SSO, SOC2 &amp; Zero Data Retention</li>
+                    <li>✓ Dedicated solutions architect &amp; SLA</li>
                   </ul>
                 </div>
-                <Link
-                  href="/studio"
-                  className="w-full py-3 rounded-xl border border-slate-700 hover:border-cyan-400 text-center text-xs font-semibold text-white transition"
+                <MagneticButton
+                  href="/enterprise"
+                  variant="glass"
+                  className="w-full h-10 text-xs"
                 >
-                  Explore Studio &amp; API
-                </Link>
+                  Explore Enterprise Architecture
+                </MagneticButton>
               </SpotlightCard>
             </div>
           </div>
         </section>
 
-        {/* FINAL CTA BANNER */}
-        <section className="max-w-7xl mx-auto px-6 py-20">
-          <div className="relative overflow-hidden rounded-[32px] border border-indigo-500/40 bg-gradient-to-br from-indigo-950/80 via-slate-950 to-purple-950/70 p-10 sm:p-16 text-center space-y-6 shadow-2xl">
-            <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white max-w-3xl mx-auto">
-              Ready to Turn Every Recording Into a Global Growth Engine?
+        {/* FAQ */}
+        <section id="faq" className="max-w-3xl mx-auto px-6 py-24 space-y-10">
+          <div className="text-center space-y-2">
+            <h2 className="heading-section text-3xl font-bold text-zinc-100">
+              Frequently asked questions
             </h2>
-            <p className="text-slate-300 max-w-xl mx-auto text-sm sm:text-base">
-              Test the full multimodal pipeline right now with your own video or
-              our built-in Founder Podcast studio sample.
+          </div>
+
+          <div className="space-y-2.5">
+            {FAQ_ITEMS.map((item, idx) => {
+              const isOpen = openFaq === idx;
+              return (
+                <div
+                  key={item.q}
+                  className="rounded-xl border border-white/[0.08] bg-[#111114] overflow-hidden"
+                >
+                  <button
+                    onClick={() => setOpenFaq(isOpen ? null : idx)}
+                    className="w-full px-5 py-4 text-left flex items-center justify-between gap-4 cursor-pointer"
+                  >
+                    <span className="text-sm font-medium text-zinc-100">
+                      {item.q}
+                    </span>
+                    <span className="text-zinc-500 shrink-0">
+                      {isOpen ? "−" : "+"}
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="px-5 pb-4 text-xs sm:text-sm text-zinc-400 leading-relaxed border-t border-white/[0.06] pt-3">
+                      {item.a}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* FINAL CTA */}
+        <section className="max-w-7xl mx-auto px-6 pb-24">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#111114] px-8 py-16 text-center space-y-6">
+            <h2 className="heading-section text-3xl sm:text-5xl font-bold text-zinc-100 max-w-2xl mx-auto">
+              Turn your next recording into 10 viral shorts.
+            </h2>
+            <p className="text-zinc-400 text-sm sm:text-base max-w-lg mx-auto">
+              Upload a local recording or test every capability immediately in
+              the browser NLE Studio.
             </p>
-            <div className="pt-2">
-              <Link
-                href="/studio"
-                className="btn-shimmer inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-white text-slate-950 font-black text-sm sm:text-base hover:bg-indigo-50 transition shadow-xl"
+            <div className="pt-2 flex flex-wrap justify-center gap-3">
+              <MagneticButton
+                href="/studio?demo=1"
+                variant="primary"
+                className="h-10 px-6 text-[13px]"
               >
-                Enter ClipForge AI Studio →
-              </Link>
+                Get free clips
+              </MagneticButton>
+              <MagneticButton
+                href="/studio"
+                variant="glass"
+                className="h-10 px-6 text-[13px]"
+              >
+                Open Studio
+              </MagneticButton>
             </div>
           </div>
         </section>
       </main>
 
-      {/* Enterprise Footer */}
-      <footer className="relative z-10 border-t border-slate-800/80 bg-[#03050c] py-12 text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="h-6 w-6 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center font-black text-[10px] text-slate-950">
-              CF
-            </div>
-            <span className="font-semibold text-slate-300">ClipForge AI</span>
-            <span>• Multimodal Video Operations Engine</span>
-          </div>
-          <div className="flex items-center gap-6">
-            <a href="#capabilities" className="hover:text-slate-300 transition">
-              Capabilities
-            </a>
-            <a href="#pipeline" className="hover:text-slate-300 transition">
-              Architecture
-            </a>
-            <Link href="/studio" className="hover:text-indigo-400 transition">
-              Launch Studio
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

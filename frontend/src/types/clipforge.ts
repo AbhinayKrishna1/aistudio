@@ -1,4 +1,5 @@
-export type CaptionStyle = "hormozi_pop" | "neon_creator" | "minimal_clean";
+export type CaptionStyle = string;
+export type ShortVideoStyle = string;
 export type TargetLanguage = "en" | "es" | "fr" | "hi" | "ja";
 
 export interface WordToken {
@@ -28,6 +29,10 @@ export interface VideoAsset {
   height: number;
   fps: number;
   video_url: string;
+  s3_url?: string | null;
+  s3_key?: string | null;
+  storage_provider?: string;
+  asr_provider?: string;
   is_sample: boolean;
   created_at: string;
 }
@@ -35,6 +40,8 @@ export interface VideoAsset {
 export interface OperationsConfig {
   extract_viral_clips: boolean;
   smart_reframe_9_16: boolean;
+  video_style?: ShortVideoStyle;
+  color_lut?: string;
   animated_captions: boolean;
   caption_style: CaptionStyle;
   remove_silence_fillers: boolean;
@@ -72,6 +79,7 @@ export interface ViralClipResult {
   dubbed: boolean;
   aspect_ratio: string;
   video_url: string;
+  s3_render_url?: string | null;
   thumbnail_url: string;
   transcript_preview: string;
   operations_applied: string[];

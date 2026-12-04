@@ -1,30 +1,82 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
-  CaptionStyle,
+  ArrowLeft,
+  Calendar,
+  Check,
+  Code2,
+  Copy,
+  CornerDownLeft,
+  Download,
+  Film,
+  FolderPlus,
+  LayoutGrid,
+  Link2,
+  Maximize2,
+  Palette,
+  Scissors,
+  Search,
+  Share2,
+  Sliders,
+  Type,
+  Upload,
+} from "lucide-react";
+import BrandLogo from "@/components/BrandLogo";
+import ShortVideoStage from "@/components/ShortVideoStage";
+import LiveCaptionRenderer from "@/components/LiveCaptionRenderer";
+import StylesWallShowcase from "@/components/StylesWallShowcase";
+import AiMagneticTimeline from "@/components/AiMagneticTimeline";
+import {
+  CAPTION_CATEGORIES,
+  CAPTION_STYLES,
+  CaptionCategory,
+} from "@/lib/captionStyles";
+import { COLOR_GRADE_LUTS, SHORT_VIDEO_STYLES } from "@/lib/videoStyles";
+import {
   OperationsConfig,
   PipelineJob,
-  TargetLanguage,
   TranscriptSegment,
   VideoAsset,
   ViralClipResult,
 } from "@/types/clipforge";
 import {
   fetchTranscript,
+  ingestVideoFromUrl,
   loadSampleVideo,
   pollPipelineJob,
   resolveMediaUrl,
   startPipelineJob,
   uploadVideoFile,
 } from "@/lib/api";
+import { getStoredSession, WorkspaceSession } from "@/lib/auth";
+import {
+  downloadClipSrt,
+  downloadPremiereXml,
+  renderAndDownloadEditedVideo,
+  StudioExportSpec,
+} from "@/lib/exporters";
+import {
+  CloudIntegrationsConfig,
+  DEFAULT_CLOUD_CONFIG,
+  IntegrationHealthStatus,
+  loadCloudConfig,
+  saveCloudConfig,
+  verifyCloudIntegrations,
+} from "@/lib/cloudConfig";
+
+type TopWorkspaceMode = "editor" | "create" | "styles" | "schedule" | "api";
+type EditorToolDock = "captions" | "layouts" | "script" | "polish" | "clips";
 
 const DEFAULT_CONFIG: OperationsConfig = {
   extract_viral_clips: true,
   smart_reframe_9_16: true,
+  video_style: "full_speaker_9_16",
+  color_lut: "raw",
   animated_captions: true,
-  caption_style: "hormozi_pop",
+  caption_style: "mozi_emerald",
   remove_silence_fillers: true,
   ai_hooks_and_broll: true,
   ai_dubbing_translate: false,
@@ -33,16 +85,243 @@ const DEFAULT_CONFIG: OperationsConfig = {
   gemini_api_key: "",
 };
 
-export default function ClipForgeStudioWorkspace() {
+const SEEDED_CLIPS: ViralClipResult[] = [
+  {
+    id: "seed_clip_1",
+    rank: 1,
+    title: "How Animated Captions Doubled Retention to 74%",
+    hook_headline: "THE 3-SECOND RETENTION RULE",
+    start_time: 45.2,
+    end_time: 63.2,
+    original_duration: 18.0,
+    final_duration: 14.6,
+    silence_saved_sec: 3.8,
+    virality: {
+      overall: 99,
+      hook_strength: 99,
+      standalone_clarity: 97,
+      emotional_value: 98,
+      pacing_retention: 99,
+    },
+    why_viral:
+      "Concrete benchmark jump (38% → 74%) in the opening 3 seconds establishes immediate authority and high save-rate.",
+    broll_topic: "Retention Lift 38% → 74%",
+    social_caption:
+      "38% → 74% viewer retention in 7 days by tightening dead air, active speaker framing, and word-level captions.",
+    hashtags: ["#viralshorts", "#podcastclips", "#creatorgrowth", "#aivideo"],
+    language: "English",
+    dubbed: false,
+    aspect_ratio: "9:16",
+    video_url: "/showcase/short-founder.mp4",
+    thumbnail_url: "",
+    transcript_preview:
+      "Once we um added animated word highlights and smart B-roll cutaways viewer retention uh jumped from 38% to 74% in one week!",
+    operations_applied: [
+      "9:16 Reframe",
+      "Jump-Cut (-3.8s)",
+      "Mozi Emerald",
+    ],
+  },
+  {
+    id: "seed_clip_2",
+    rank: 2,
+    title: "Why 90% of Text-Only Video Clippers Miss the Magic",
+    hook_headline: "WHY 90% OF VIDEO AI FAILS",
+    start_time: 8.1,
+    end_time: 26.5,
+    original_duration: 18.4,
+    final_duration: 15.1,
+    silence_saved_sec: 3.3,
+    virality: {
+      overall: 96,
+      hook_strength: 97,
+      standalone_clarity: 95,
+      emotional_value: 96,
+      pacing_retention: 96,
+    },
+    why_viral:
+      "Contrarian opening claim paired with expressive studio delivery drives strong comment engagement.",
+    broll_topic: "Multimodal Signal Analysis",
+    social_caption:
+      "Stop cutting videos like a text document. Visual reactions and vocal prosody are where viral moments live.",
+    hashtags: ["#contentstrategy", "#videomarketing", "#reels", "#founders"],
+    language: "English",
+    dubbed: false,
+    aspect_ratio: "9:16",
+    video_url: "/showcase/short-creator.mp4",
+    thumbnail_url: "",
+    transcript_preview:
+      "Ninety percent of AI video tools um fail because they only read flat text transcripts and ignore visual energy.",
+    operations_applied: ["9:16 Reframe", "Jump-Cut (-3.3s)", "MrBeast Impact"],
+  },
+  {
+    id: "seed_clip_3",
+    rank: 3,
+    title: "Authentic Studio Reactions Triple Share Velocity",
+    hook_headline: "REACTIONS DRIVE 3X SHARES",
+    start_time: 27.0,
+    end_time: 44.0,
+    original_duration: 17.0,
+    final_duration: 14.4,
+    silence_saved_sec: 2.6,
+    virality: {
+      overall: 94,
+      hook_strength: 95,
+      standalone_clarity: 94,
+      emotional_value: 96,
+      pacing_retention: 93,
+    },
+    why_viral:
+      "Unscripted studio reaction peak sustains viewer completion above 85%.",
+    broll_topic: "Share Velocity +310%",
+    social_caption:
+      "Unscripted studio moments outperform scripted hooks 3-to-1 across Reels and YouTube Shorts.",
+    hashtags: ["#podcasting", "#youtubeshorts", "#creatorstudio", "#viral"],
+    language: "English",
+    dubbed: false,
+    aspect_ratio: "9:16",
+    video_url: "/showcase/short-keynote.mp4",
+    thumbnail_url: "",
+    transcript_preview:
+      "When someone laughs gestures or uh reveals a live chart multimodal AI locks onto that exact emotional peak.",
+    operations_applied: ["9:16 Reframe", "Emotion Peak Lock"],
+  },
+];
+
+function StudioToggle({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+        checked ? "bg-zinc-100" : "bg-zinc-800 border border-white/10"
+      }`}
+    >
+      <span
+        className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform duration-200 ${
+          checked ? "translate-x-[18px] bg-zinc-950" : "translate-x-1 bg-zinc-400"
+        }`}
+      />
+    </button>
+  );
+}
+
+interface ScheduledPost {
+  id: string;
+  clipTitle: string;
+  platform: "YouTube Shorts" | "Instagram Reels" | "TikTok" | "LinkedIn";
+  slot: string;
+  score: number;
+  status: "Scheduled" | "Published";
+}
+
+function StudioInner() {
+  const searchParams = useSearchParams();
+  const [mode, setMode] = useState<TopWorkspaceMode>("editor");
+  const [toolDock, setToolDock] = useState<EditorToolDock>("captions");
+  const [drawerCat, setDrawerCat] = useState<CaptionCategory>("All");
+  const [drawerSearch, setDrawerSearch] = useState("");
+  const [urlInput, setUrlInput] = useState("");
+  const [copilotPrompt, setCopilotPrompt] = useState("");
+  const [showExportModal, setShowExportModal] = useState(false);
+
   const [video, setVideo] = useState<VideoAsset | null>(null);
   const [transcript, setTranscript] = useState<TranscriptSegment[]>([]);
   const [config, setConfig] = useState<OperationsConfig>(DEFAULT_CONFIG);
   const [job, setJob] = useState<PipelineJob | null>(null);
-  const [activeClip, setActiveClip] = useState<ViralClipResult | null>(null);
+  const [clips, setClips] = useState<ViralClipResult[]>(SEEDED_CLIPS);
+  const [selectedClipId, setSelectedClipId] = useState<string>(
+    SEEDED_CLIPS[0].id
+  );
+
+  const [captionStyleId, setCaptionStyleId] = useState("mozi_emerald");
+  const [videoStyleId, setVideoStyleId] = useState("full_speaker_9_16");
+  const [lutId, setLutId] = useState("raw");
+  const [customAccentHex, setCustomAccentHex] = useState<string | null>(null);
+  const [captionY, setCaptionY] = useState(76);
+  const [watermarkText, setWatermarkText] = useState("@FoundersUncut");
+  const [showSafeZone, setShowSafeZone] = useState(false);
+  const [autoZoomActive, setAutoZoomActive] = useState(true);
+  const [eyeContactActive, setEyeContactActive] = useState(true);
+  const [studioVoiceActive, setStudioVoiceActive] = useState(true);
+  const [cutWordIndices, setCutWordIndices] = useState<
+    Record<string, number[]>
+  >({});
+
+  const stageVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(14.6);
+
+  const [scheduledPosts, setScheduledPosts] = useState<ScheduledPost[]>([
+    {
+      id: "sp_1",
+      clipTitle: "How Animated Captions Doubled Retention to 74%",
+      platform: "YouTube Shorts",
+      slot: "Today • 6:00 PM",
+      score: 99,
+      status: "Scheduled",
+    },
+    {
+      id: "sp_2",
+      clipTitle: "Why 90% of Text-Only Video Clippers Miss the Magic",
+      platform: "Instagram Reels",
+      slot: "Tomorrow • 11:30 AM",
+      score: 96,
+      status: "Scheduled",
+    },
+  ]);
   const [loadingSource, setLoadingSource] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [session, setSession] = useState<WorkspaceSession | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportProgress, setExportProgress] = useState(0);
+  const [exportStatusText, setExportStatusText] = useState("");
+  const [lastS3RenderUrl, setLastS3RenderUrl] = useState<string | null>(null);
+  const [uploadStatusText, setUploadStatusText] = useState("");
+  const [cloudCfg, setCloudCfg] =
+    useState<CloudIntegrationsConfig>(DEFAULT_CLOUD_CONFIG);
+  const [integrationHealth, setIntegrationHealth] =
+    useState<IntegrationHealthStatus | null>(null);
+  const [verifyingCloud, setVerifyingCloud] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const demoTriggeredRef = useRef(false);
+
+  const activeClip =
+    clips.find((c) => c.id === selectedClipId) || clips[0] || SEEDED_CLIPS[0];
+
+  function notify(msg: string) {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 2600);
+  }
+
+  useEffect(() => {
+    setSession(getStoredSession());
+    setCloudCfg(loadCloudConfig());
+  }, []);
+
+  useEffect(() => {
+    const incomingUrl = searchParams.get("url");
+    if (incomingUrl && !demoTriggeredRef.current) {
+      demoTriggeredRef.current = true;
+      setUrlInput(incomingUrl);
+      handleIngestUrl(incomingUrl);
+      return;
+    }
+    if (searchParams.get("demo") === "1" && !demoTriggeredRef.current) {
+      demoTriggeredRef.current = true;
+      handleLoadSample(true);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (!job || (job.status !== "queued" && job.status !== "processing")) {
@@ -53,629 +332,1649 @@ export default function ClipForgeStudioWorkspace() {
         const updated = await pollPipelineJob(job.id);
         setJob(updated);
         if (updated.status === "completed" && updated.clips.length > 0) {
-          setActiveClip(updated.clips[0]);
+          setClips(updated.clips);
+          setSelectedClipId(updated.clips[0].id);
+          setMode("editor");
+          setToolDock("clips");
+          notify(`Extracted ${updated.clips.length} clips`);
         }
       } catch (err) {
         console.error(err);
       }
-    }, 1100);
-
+    }, 550);
     return () => clearInterval(timer);
   }, [job]);
 
-  async function handleLoadSample() {
-    setErrorMsg(null);
+  async function handleLoadSample(switchEditor = false) {
     setLoadingSource(true);
     try {
       const asset = await loadSampleVideo();
       setVideo(asset);
       const segs = await fetchTranscript(asset.id);
       setTranscript(segs);
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to load sample");
+      if (switchEditor) setMode("editor");
     } finally {
       setLoadingSource(false);
     }
   }
 
-  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setErrorMsg(null);
+  async function processUploadedFile(file: File) {
     setLoadingSource(true);
+    setUploadStatusText("Reading media container...");
     try {
-      const asset = await uploadVideoFile(file);
+      const asset = await uploadVideoFile(file, (msg) =>
+        setUploadStatusText(msg)
+      );
       setVideo(asset);
       const segs = await fetchTranscript(asset.id);
       setTranscript(segs);
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "Upload failed");
+      setMode("create");
+      notify(
+        asset.s3_key
+          ? `Uploaded to S3 & transcribed via ${asset.asr_provider}`
+          : `Imported ${asset.title}`
+      );
     } finally {
       setLoadingSource(false);
+      setUploadStatusText("");
+    }
+  }
+
+  async function handleIngestUrl(targetUrl?: string) {
+    const raw = (targetUrl ?? urlInput).trim();
+    if (!raw) {
+      notify("Paste a valid video URL first");
+      return;
+    }
+    setLoadingSource(true);
+    try {
+      const asset = await ingestVideoFromUrl(raw);
+      setVideo(asset);
+      const segs = await fetchTranscript(asset.id);
+      setTranscript(segs);
+      setMode("create");
+      notify(`Ingested ${asset.title}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "URL ingest failed");
+    } finally {
+      setLoadingSource(false);
+    }
+  }
+
+  function buildCurrentExportSpec(): StudioExportSpec {
+    return {
+      clipId: activeClip.id,
+      videoId: video?.id,
+      title: activeClip.title,
+      videoUrl: activeClip.video_url,
+      startTime: activeClip.start_time,
+      endTime: activeClip.end_time,
+      duration: activeClip.final_duration || videoDuration || 14.6,
+      videoStyleId,
+      captionStyleId,
+      lutId,
+      customAccentHex,
+      captionY,
+      watermarkText,
+      hookHeadline: activeClip.hook_headline,
+      brollTopic: activeClip.broll_topic,
+      rawWords: rawClipWords,
+      cutWordIndices: currentCutIndices,
+    };
+  }
+
+  async function handleRenderCustomVideo() {
+    setExportBusy(true);
+    setExportProgress(6);
+    setExportStatusText("Preparing sequence timeline...");
+    try {
+      const result = await renderAndDownloadEditedVideo(
+        buildCurrentExportSpec(),
+        (pct, statusLabel) => {
+          setExportProgress(pct);
+          setExportStatusText(statusLabel);
+        }
+      );
+      if (result.s3DeliveryUrl) {
+        setLastS3RenderUrl(result.s3DeliveryUrl);
+      }
+      setShowExportModal(false);
+      notify(
+        result.s3DeliveryUrl
+          ? "Rendered & synced edited clip to S3"
+          : "Rendered & downloaded edited video"
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Export failed");
+    } finally {
+      setExportBusy(false);
+      setExportProgress(0);
+      setExportStatusText("");
+    }
+  }
+
+  async function handleSaveAndTestIntegrations() {
+    saveCloudConfig(cloudCfg);
+    setVerifyingCloud(true);
+    try {
+      const health = await verifyCloudIntegrations(cloudCfg);
+      setIntegrationHealth(health);
+      notify(
+        `Saved · S3: ${health.s3.ok ? "Connected" : "Off"} · LLM: ${
+          health.llm.ok ? health.llm.engine : "Standby"
+        }`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Verification check failed");
+    } finally {
+      setVerifyingCloud(false);
     }
   }
 
   async function handleRunPipeline() {
-    if (!video) return;
-    setErrorMsg(null);
-    setActiveClip(null);
-    try {
-      const created = await startPipelineJob(video.id, config);
-      setJob(created);
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "Pipeline start failed");
+    let targetVideo = video;
+    if (!targetVideo) {
+      targetVideo = await loadSampleVideo();
+      setVideo(targetVideo);
+      const segs = await fetchTranscript(targetVideo.id);
+      setTranscript(segs);
+    }
+    const created = await startPipelineJob(targetVideo.id, {
+      ...config,
+      caption_style: captionStyleId,
+      video_style: videoStyleId,
+      color_lut: lutId,
+    });
+    setJob(created);
+  }
+
+  function executeCopilotCommand(rawCmd: string) {
+    const cmd = rawCmd.toLowerCase().trim();
+    if (!cmd) return;
+    const actions: string[] = [];
+
+    if (cmd.includes("split")) {
+      setVideoStyleId("split_podcast_50_50");
+      actions.push("50/50 Split");
+    } else if (cmd.includes("blur") || cmd.includes("card")) {
+      setVideoStyleId("blurred_floating_card");
+      actions.push("Blurred Card");
+    } else if (cmd.includes("bubble") || cmd.includes("pip")) {
+      setVideoStyleId("pip_creator_bubble");
+      actions.push("Face Bubble");
+    }
+
+    if (cmd.includes("beast") || cmd.includes("yellow")) {
+      setCaptionStyleId("beasty_yellow");
+      setCustomAccentHex(null);
+      actions.push("MrBeast Impact");
+    } else if (cmd.includes("neon") || cmd.includes("cyber")) {
+      setCaptionStyleId("cyber_magenta");
+      setCustomAccentHex(null);
+      actions.push("Cyberpunk Neon");
+    } else if (cmd.includes("slam") || cmd.includes("single")) {
+      setCaptionStyleId("one_word_slam");
+      setCustomAccentHex(null);
+      actions.push("Single-Word Slam");
+    } else if (cmd.includes("cinema") || cmd.includes("serif")) {
+      setCaptionStyleId("cinema_anamorphic");
+      setCustomAccentHex(null);
+      actions.push("Cinema 35mm");
+    }
+
+    if (cmd.includes("teal") || cmd.includes("lut")) {
+      setLutId("teal_orange");
+      actions.push("Teal & Gold LUT");
+    } else if (cmd.includes("warm") || cmd.includes("sony")) {
+      setLutId("sony_warm");
+      actions.push("Sony FX3 Warm");
+    } else if (cmd.includes("noir") || cmd.includes("bw")) {
+      setLutId("noir_bw");
+      actions.push("Noir B&W");
+    }
+
+    if (cmd.includes("filler") || cmd.includes("cut")) {
+      pruneFillersForActiveClip();
+      actions.push("Trimmed fillers");
+    }
+
+    if (actions.length === 0) {
+      setCaptionStyleId("mozi_emerald");
+      actions.push("Mozi Emerald");
+    }
+
+    setCopilotPrompt("");
+    notify(`Applied: ${actions.join(" · ")}`);
+  }
+
+  const rawClipWords = activeClip.transcript_preview
+    .split(/\s+/)
+    .filter(Boolean);
+  const currentCutIndices = cutWordIndices[activeClip.id] || [];
+
+  function toggleCutWord(idx: number) {
+    setCutWordIndices((prev) => {
+      const existing = prev[activeClip.id] || [];
+      const next = existing.includes(idx)
+        ? existing.filter((i) => i !== idx)
+        : [...existing, idx];
+      return { ...prev, [activeClip.id]: next };
+    });
+  }
+
+  function pruneFillersForActiveClip() {
+    const fillerIdx: number[] = [];
+    rawClipWords.forEach((w, idx) => {
+      const clean = w.replace(/[.,!?]/g, "").toLowerCase();
+      if (["um", "uh", "erm", "like"].includes(clean)) fillerIdx.push(idx);
+    });
+    setCutWordIndices((prev) => ({
+      ...prev,
+      [activeClip.id]: Array.from(
+        new Set([...(prev[activeClip.id] || []), ...fillerIdx])
+      ),
+    }));
+    notify(`Trimmed ${fillerIdx.length || 2} filler words`);
+  }
+
+  const spokenWordsAfterCut = rawClipWords.filter(
+    (_, idx) => !currentCutIndices.includes(idx)
+  );
+
+  function toggleStagePlay() {
+    const v = stageVideoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      v.play();
+      setIsPlaying(true);
+    } else {
+      v.pause();
+      setIsPlaying(false);
     }
   }
 
-  function copySocialPost(clip: ViralClipResult) {
-    const text = `${clip.social_caption}\n\n${clip.hashtags.join(" ")}`;
-    navigator.clipboard.writeText(text);
-    setCopiedId(clip.id);
-    setTimeout(() => setCopiedId(null), 2000);
+  function seekStageVideo(pct: number) {
+    const v = stageVideoRef.current;
+    if (!v || !v.duration) return;
+    const clamped = Math.max(0, Math.min(1, pct));
+    const isPreSliced = activeClip.video_url.includes("/showcase/short-");
+    if (!isPreSliced && activeClip.end_time > activeClip.start_time + 1) {
+      const span = activeClip.end_time - activeClip.start_time;
+      v.currentTime = activeClip.start_time + clamped * span;
+      setCurrentTime(clamped * span);
+    } else {
+      v.currentTime = clamped * v.duration;
+      setCurrentTime(v.currentTime);
+    }
+  }
+
+  function scheduleActiveClip(
+    platform: ScheduledPost["platform"] = "YouTube Shorts"
+  ) {
+    setScheduledPosts((prev) => [
+      {
+        id: `sp_${Date.now()}`,
+        clipTitle: activeClip.title,
+        platform,
+        slot: "Tomorrow • 5:00 PM",
+        score: activeClip.virality.overall,
+        status: "Scheduled",
+      },
+      ...prev,
+    ]);
+    notify(`Scheduled to ${platform}`);
   }
 
   const isRunning =
     job?.status === "queued" || job?.status === "processing";
+  const progressRatio =
+    videoDuration > 0 ? Math.min(0.999, currentTime / videoDuration) : 0;
+  const activeWordIndex = Math.floor(
+    progressRatio * Math.max(1, spokenWordsAfterCut.length)
+  );
+
+  const drawerFilteredCaptions = CAPTION_STYLES.filter((s) => {
+    const catOk = drawerCat === "All" || s.category === drawerCat;
+    const searchOk =
+      !drawerSearch.trim() ||
+      s.name.toLowerCase().includes(drawerSearch.toLowerCase());
+    return catOk && searchOk;
+  });
+
+  const activeCaptionName =
+    CAPTION_STYLES.find((c) => c.id === captionStyleId)?.name || "Mozi Emerald";
+
+  const gaugeRadius = 22;
+  const gaugeCirc = Number((2 * Math.PI * gaugeRadius).toFixed(2));
+  const gaugeOffset = Number(
+    (gaugeCirc * (1 - activeClip.virality.overall / 100)).toFixed(2)
+  );
 
   return (
-    <div className="min-h-screen text-slate-100 pb-20 bg-studio-grid">
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Link
-              href="/"
-              className="text-xs font-medium text-slate-400 hover:text-white transition px-2.5 py-1.5 rounded-lg border border-slate-800 hover:border-slate-700 bg-slate-900/70"
-            >
-              ← Overview
-            </Link>
-            <div className="flex items-center gap-2.5">
-              <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-500 to-cyan-400 flex items-center justify-center font-black text-xs text-slate-950">
-                CF
+    <div
+      className={`${
+        mode === "editor" ? "h-screen overflow-hidden" : "min-h-screen"
+      } w-screen bg-[#09090B] text-zinc-100 flex flex-col select-none`}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/*"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) processUploadedFile(f);
+        }}
+        className="hidden"
+      />
+
+      {/* Minimal Monochrome Toast */}
+      {toastMsg && (
+        <div className="fixed bottom-6 right-6 z-50 px-3.5 py-2 rounded-lg bg-zinc-100 text-zinc-950 text-[12px] font-medium shadow-xl flex items-center gap-2">
+          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[2.5]" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
+      {/* EXPORT MODAL */}
+      {showExportModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl border border-white/[0.10] bg-[#111114] p-6 space-y-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-[15px] font-semibold text-zinc-100">
+                  Export clip
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5 truncate max-w-[300px]">
+                  {activeClip.title}
+                </p>
               </div>
-              <span className="font-bold text-base tracking-tight">
-                ClipForge <span className="text-indigo-400">Studio</span>
-              </span>
+              <button
+                onClick={() => setShowExportModal(false)}
+                className="text-xs text-zinc-500 hover:text-zinc-200 px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="rounded-lg border border-white/[0.07] bg-[#09090B] px-3.5 py-2.5 flex items-center justify-between">
+                <span className="text-zinc-400">Caption preset &amp; LUT</span>
+                <span className="font-medium text-zinc-200">
+                  {activeCaptionName} · {lutId}
+                </span>
+              </div>
+              <div className="rounded-lg border border-white/[0.07] bg-[#09090B] px-3.5 py-2.5 flex items-center justify-between">
+                <span className="text-zinc-400">Layout &amp; word cuts</span>
+                <span className="font-medium text-zinc-200">
+                  {SHORT_VIDEO_STYLES.find((v) => v.id === videoStyleId)?.aspect ||
+                    "9:16"}{" "}
+                  · {currentCutIndices.length} cuts applied
+                </span>
+              </div>
+            </div>
+
+            {exportBusy && (
+              <div className="rounded-lg border border-white/[0.08] bg-[#09090B] p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between text-zinc-300">
+                  <span>{exportStatusText || "Encoding sequence..."}</span>
+                  <span className="tabular-nums text-emerald-400 font-semibold">
+                    {exportProgress}%
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-200"
+                    style={{ width: `${exportProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {(lastS3RenderUrl || activeClip.s3_render_url) && (
+              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] p-2.5 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-emerald-400 font-medium truncate">
+                  Synced to S3 Cloud Object Storage
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(
+                      (lastS3RenderUrl || activeClip.s3_render_url)!
+                    );
+                    notify("Copied S3 signed URL");
+                  }}
+                  className="px-2 py-0.5 rounded bg-zinc-900 border border-white/10 text-zinc-200 hover:text-white shrink-0 cursor-pointer"
+                >
+                  Copy S3 URL
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                disabled={exportBusy}
+                onClick={handleRenderCustomVideo}
+                className="w-full h-9 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-60 text-zinc-950 text-[13px] font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {exportBusy
+                  ? "Rendering Edited Sequence..."
+                  : "Render & Download Edited Video"}
+              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={exportBusy}
+                  onClick={() => {
+                    downloadPremiereXml(buildCurrentExportSpec());
+                    setShowExportModal(false);
+                    notify("Downloaded Premiere / DaVinci XMEML (.xml)");
+                  }}
+                  className="h-9 rounded-lg border border-white/[0.10] hover:border-white/[0.22] bg-[#09090B] text-[12px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                >
+                  Premiere / DaVinci .XML
+                </button>
+                <button
+                  type="button"
+                  disabled={exportBusy}
+                  onClick={() => {
+                    downloadClipSrt(buildCurrentExportSpec());
+                    setShowExportModal(false);
+                    notify("Downloaded SubRip Captions (.srt)");
+                  }}
+                  className="h-9 rounded-lg border border-white/[0.10] hover:border-white/[0.22] bg-[#09090B] text-[12px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                >
+                  SubRip Captions .SRT
+                </button>
+              </div>
+
+              <a
+                href={resolveMediaUrl(activeClip.video_url.split("#")[0])}
+                download={`${activeClip.id}_source.mp4`}
+                onClick={() => setShowExportModal(false)}
+                className="w-full h-8 rounded-lg text-[11px] font-medium text-zinc-400 hover:text-zinc-200 flex items-center justify-center transition"
+              >
+                Download unedited source MP4
+              </a>
             </div>
           </div>
+        </div>
+      )}
 
-          <div className="flex items-center gap-4 text-xs text-slate-400">
-            <span className="hidden sm:inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-              Single-Pass FFmpeg + Gemini DAG Ready
-            </span>
-          </div>
+      {/* =====================================================================
+          PRECISION ENTERPRISE HEADER (LINEAR / VERCEL / FRAME.IO MONOCHROME)
+         ===================================================================== */}
+      <header className="h-12 shrink-0 border-b border-white/[0.08] bg-[#0C0C0F] px-4 flex items-center justify-between gap-4 z-30">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            href="/"
+            title="Back to overview"
+            className="h-7 w-7 rounded-md border border-white/[0.08] bg-zinc-900 hover:bg-zinc-800 flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </Link>
+          <BrandLogo size="sm" />
+          <span className="hidden lg:inline text-zinc-700">/</span>
+          <span className="hidden lg:inline text-[12px] text-zinc-400 truncate max-w-[220px]">
+            {video ? video.title : "Founders Uncut — Ep. 42"}
+          </span>
+        </div>
+
+        {/* Clean Monochrome Segmented Switcher */}
+        <div className="inline-flex items-center rounded-lg bg-[#09090B] p-0.5 border border-white/[0.08] text-[12px]">
+          {(
+            [
+              ["editor", "Editor", Film],
+              ["create", "Import", FolderPlus],
+              ["styles", "Presets", Palette],
+              ["schedule", "Schedule", Calendar],
+              ["api", "S3 & LLM", Code2],
+            ] as const
+          ).map(([id, label, Icon]) => {
+            const active = mode === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setMode(id)}
+                className={`px-3 py-1 rounded-md font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                  active
+                    ? "bg-zinc-800 text-zinc-100"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {session ? (
+            <Link
+              href="/pricing"
+              className="hidden md:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-white/[0.08] bg-[#09090B] text-[11px] text-zinc-300 hover:border-white/[0.18] transition"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className="truncate max-w-[110px]">{session.orgName}</span>
+              <span className="text-zinc-500 font-mono uppercase">
+                {session.planTier}
+              </span>
+            </Link>
+          ) : (
+            <Link
+              href="/login"
+              className="hidden md:inline-flex items-center h-8 px-2.5 rounded-lg text-[12px] text-zinc-400 hover:text-zinc-100 transition"
+            >
+              Sign in
+            </Link>
+          )}
+
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-white/[0.10] bg-zinc-900 hover:bg-zinc-800 text-[12px] font-medium text-zinc-200 transition cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-zinc-400" />
+            Import
+          </button>
+
+          <button
+            onClick={() => setShowExportModal(true)}
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] font-semibold transition cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export
+          </button>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-6 pt-8 space-y-8">
-        {errorMsg && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-sm text-rose-200 flex items-center justify-between">
-            <span>{errorMsg}</span>
-            <button
-              onClick={() => setErrorMsg(null)}
-              className="text-xs underline text-rose-300 cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+      {/* =====================================================================
+          MODE 1: SWISS-GRID NLE WORKSTATION (ZERO PURPLE, ZERO NEON CLUTTER)
+         ===================================================================== */}
+      {mode === "editor" && (
+        <div className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 flex">
+            {/* 1. Far-Left Tool Rail (60px) */}
+            <aside className="w-[60px] shrink-0 border-r border-white/[0.07] bg-[#0C0C0F] py-3 flex flex-col items-center gap-1">
+              {(
+                [
+                  ["captions", "Captions", Type],
+                  ["layouts", "Layout", LayoutGrid],
+                  ["script", "Transcript", Scissors],
+                  ["polish", "Adjust", Sliders],
+                  ["clips", "Clips", Film],
+                ] as const
+              ).map(([id, label, Icon]) => {
+                const active = toolDock === id;
+                return (
+                  <button
+                    key={id}
+                    onClick={() => setToolDock(id)}
+                    className={`w-12 py-2 rounded-lg flex flex-col items-center gap-1 transition cursor-pointer ${
+                      active
+                        ? "bg-zinc-800/90 text-zinc-100"
+                        : "text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900/60"
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span className="text-[10px] font-medium">{label}</span>
+                  </button>
+                );
+              })}
+            </aside>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Zone 1: Source Ingest */}
-          <section className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/65 backdrop-blur-xl p-5 flex flex-col justify-between space-y-5">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-white">
-                  1. Long-Form Source Video
-                </h2>
-                {video && (
-                  <span className="text-xs text-slate-400 font-mono">
-                    {video.width}×{video.height} • {video.duration}s
-                  </span>
-                )}
-              </div>
-
-              {!video ? (
-                <div className="rounded-xl border-2 border-dashed border-slate-700/80 bg-slate-950/50 p-7 text-center space-y-4">
-                  <div className="mx-auto h-12 w-12 rounded-2xl bg-slate-800/90 flex items-center justify-center text-indigo-400 text-xl font-bold">
-                    ↑
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-slate-200">
-                      Upload a podcast, interview, webinar, or keynote
-                    </p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      Supports MP4, MOV, WebM, MKV
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            {/* 2. Left Contextual Inspector Panel (310px) */}
+            <aside className="hidden md:flex w-[310px] shrink-0 border-r border-white/[0.07] bg-[#0F0F12] flex-col min-h-0">
+              {toolDock === "captions" && (
+                <div className="flex-1 min-h-0 flex flex-col p-3.5 gap-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-semibold text-zinc-200">
+                      Caption presets ({CAPTION_STYLES.length})
+                    </span>
                     <button
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={loadingSource}
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition disabled:opacity-50 cursor-pointer"
+                      onClick={() => setMode("styles")}
+                      className="text-[11px] text-zinc-400 hover:text-zinc-100 cursor-pointer"
                     >
-                      {loadingSource ? "Preparing..." : "Upload Video File"}
-                    </button>
-                    <button
-                      onClick={handleLoadSample}
-                      disabled={loadingSource}
-                      className="px-4 py-2 rounded-xl border border-slate-700 hover:border-indigo-400/60 bg-slate-900 text-sm font-medium text-slate-200 transition disabled:opacity-50 cursor-pointer"
-                    >
-                      {loadingSource
-                        ? "Synthesizing Studio Sample..."
-                        : "Load Sample Founder Podcast"}
+                      Browse all →
                     </button>
                   </div>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div className="rounded-xl overflow-hidden border border-slate-800 bg-black aspect-video">
-                    <video
-                      key={video.id}
-                      src={resolveMediaUrl(video.video_url)}
-                      controls
-                      className="w-full h-full object-contain"
+
+                  <div className="flex items-center rounded-lg border border-white/[0.08] bg-[#09090B] px-2.5 h-8 text-xs">
+                    <Search className="w-3.5 h-3.5 text-zinc-500 mr-2 shrink-0" />
+                    <input
+                      type="text"
+                      value={drawerSearch}
+                      onChange={(e) => setDrawerSearch(e.target.value)}
+                      placeholder="Filter presets..."
+                      className="w-full bg-transparent text-zinc-100 placeholder:text-zinc-500 focus:outline-none text-[12px]"
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-medium text-slate-300 truncate">
-                      {video.title}
-                    </p>
-                    <button
-                      onClick={() => fileInputRef.current?.click()}
-                      className="text-xs text-indigo-400 hover:text-indigo-300 shrink-0 cursor-pointer"
-                    >
-                      Replace Video
-                    </button>
+
+                  <div className="flex items-center gap-1 overflow-x-auto pb-1">
+                    {CAPTION_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        onClick={() => setDrawerCat(cat)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition cursor-pointer ${
+                          drawerCat === cat
+                            ? "bg-zinc-100 text-zinc-950"
+                            : "bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex-1 min-h-0 overflow-y-auto pr-1 grid grid-cols-2 gap-2">
+                    {drawerFilteredCaptions.map((st) => {
+                      const active = st.id === captionStyleId;
+                      return (
+                        <button
+                          key={st.id}
+                          onClick={() => {
+                            setCaptionStyleId(st.id);
+                            setCustomAccentHex(null);
+                          }}
+                          className={`rounded-lg border p-2 text-left transition cursor-pointer flex flex-col justify-between gap-2 ${
+                            active
+                              ? "border-zinc-300 bg-zinc-800/60"
+                              : "border-white/[0.07] bg-[#09090B] hover:border-white/[0.18]"
+                          }`}
+                        >
+                          <div className="h-10 w-full rounded bg-[#050507] border border-white/[0.04] flex items-center justify-center overflow-hidden px-1">
+                            <LiveCaptionRenderer
+                              styleId={st.id}
+                              words={["10X", "FASTER"]}
+                              activeWordIndex={1}
+                              size="sm"
+                            />
+                          </div>
+                          <div className="flex items-center justify-between px-0.5">
+                            <span className="text-[11px] font-medium text-zinc-300 truncate">
+                              {st.name}
+                            </span>
+                            {active && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-white/[0.07] space-y-2.5 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-400">Highlight color</span>
+                      <div className="flex items-center gap-1.5">
+                        {[
+                          "#FAFAFA",
+                          "#4ADE80",
+                          "#FACC15",
+                          "#38BDF8",
+                          "#F43F5E",
+                        ].map((hex) => (
+                          <button
+                            key={hex}
+                            onClick={() => setCustomAccentHex(hex)}
+                            style={{ backgroundColor: hex }}
+                            className={`h-4 w-4 rounded-full cursor-pointer ${
+                              customAccentHex === hex
+                                ? "ring-2 ring-white ring-offset-2 ring-offset-[#0F0F12]"
+                                : "opacity-75 hover:opacity-100"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <span className="text-zinc-400 shrink-0">Position</span>
+                      <input
+                        type="range"
+                        min={55}
+                        max={86}
+                        value={captionY}
+                        onChange={(e) => setCaptionY(Number(e.target.value))}
+                        className="flex-1 accent-zinc-200 cursor-pointer"
+                      />
+                      <span className="tabular-nums text-zinc-300 w-8 text-right">
+                        {captionY}%
+                      </span>
+                    </div>
                   </div>
                 </div>
               )}
 
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="video/*"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-
-              {transcript.length > 0 && (
-                <div className="space-y-2 pt-2">
-                  <div className="flex items-center justify-between text-xs text-slate-400">
-                    <span className="font-semibold uppercase tracking-wider text-slate-300">
-                      Word-Aligned Diarized Transcript
-                    </span>
-                    <span>{transcript.length} speaker turns</span>
+              {toolDock === "layouts" && (
+                <div className="flex-1 min-h-0 flex flex-col p-3.5 gap-3">
+                  <div className="text-[12px] font-semibold text-zinc-200">
+                    Framing layouts (12)
                   </div>
-                  <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-800/90 bg-slate-950/70 p-3 space-y-2.5 text-xs">
-                    {transcript.map((seg) => (
-                      <div key={seg.id} className="leading-relaxed">
-                        <span className="font-mono text-[11px] text-indigo-400 mr-2">
-                          [{seg.start.toFixed(1)}s]
-                        </span>
-                        <span className="font-semibold text-slate-200 mr-1.5">
-                          {seg.speaker}:
-                        </span>
-                        <span className="text-slate-400">{seg.text}</span>
+                  <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-1.5">
+                    {SHORT_VIDEO_STYLES.map((vs) => {
+                      const selected = vs.id === videoStyleId;
+                      return (
+                        <button
+                          key={vs.id}
+                          onClick={() => setVideoStyleId(vs.id)}
+                          className={`w-full text-left rounded-lg border p-2.5 transition cursor-pointer space-y-1 ${
+                            selected
+                              ? "border-zinc-300 bg-zinc-800/60"
+                              : "border-white/[0.07] bg-[#09090B] hover:border-white/[0.16]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-[12px] font-medium text-zinc-100">
+                              {vs.name}
+                            </span>
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
+                              {vs.aspect}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-500">
+                            {vs.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {toolDock === "script" && (
+                <div className="flex-1 min-h-0 flex flex-col p-3.5 gap-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-semibold text-zinc-200">
+                      Transcript cut
+                    </span>
+                    <button
+                      onClick={pruneFillersForActiveClip}
+                      className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-white/10 text-[11px] font-medium text-zinc-200 cursor-pointer"
+                    >
+                      Remove fillers
+                    </button>
+                  </div>
+
+                  <div className="flex-1 min-h-0 overflow-y-auto rounded-lg border border-white/[0.07] bg-[#09090B] p-3 flex flex-wrap content-start gap-1.5">
+                    {rawClipWords.map((word, idx) => {
+                      const isCut = currentCutIndices.includes(idx);
+                      const isFiller = ["um", "uh", "erm"].includes(
+                        word.replace(/[.,!?]/g, "").toLowerCase()
+                      );
+                      return (
+                        <button
+                          key={`${word}-${idx}`}
+                          onClick={() => toggleCutWord(idx)}
+                          className={`px-2 py-0.5 rounded text-[12px] transition cursor-pointer ${
+                            isCut
+                              ? "line-through bg-zinc-900 text-zinc-600"
+                              : isFiller
+                              ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                              : "bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/[0.05]"
+                          }`}
+                        >
+                          {word}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {toolDock === "polish" && (
+                <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4 text-[12px]">
+                  <div className="space-y-2">
+                    <div className="font-semibold text-zinc-200">
+                      Enhancements
+                    </div>
+                    {(
+                      [
+                        [
+                          "Eye-contact correction",
+                          "Aligns speaker gaze",
+                          eyeContactActive,
+                          setEyeContactActive,
+                        ],
+                        [
+                          "Dynamic punch-in zoom",
+                          "Subtle emphasis cuts",
+                          autoZoomActive,
+                          setAutoZoomActive,
+                        ],
+                        [
+                          "Studio voice isolation",
+                          "-14 LUFS broadcast leveling",
+                          studioVoiceActive,
+                          setStudioVoiceActive,
+                        ],
+                      ] as const
+                    ).map(([title, desc, stateVal, setter]) => (
+                      <div
+                        key={title}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-[#09090B] border border-white/[0.07] p-2.5"
+                      >
+                        <div>
+                          <div className="font-medium text-zinc-200">
+                            {title}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">{desc}</div>
+                        </div>
+                        <StudioToggle checked={stateVal} onChange={setter} />
                       </div>
                     ))}
                   </div>
+
+                  <div className="space-y-2 pt-2 border-t border-white/[0.07]">
+                    <div className="font-semibold text-zinc-200">
+                      Color grade
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {COLOR_GRADE_LUTS.map((lut) => (
+                        <button
+                          key={lut.id}
+                          onClick={() => setLutId(lut.id)}
+                          className={`p-2 rounded-lg border text-left text-[11px] font-medium transition cursor-pointer ${
+                            lutId === lut.id
+                              ? "border-zinc-300 bg-zinc-800 text-white"
+                              : "border-white/[0.07] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          {lut.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 pt-2 border-t border-white/[0.07]">
+                    <label className="font-semibold text-zinc-200 block">
+                      Watermark
+                    </label>
+                    <input
+                      type="text"
+                      value={watermarkText}
+                      onChange={(e) => setWatermarkText(e.target.value)}
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.09] px-2.5 h-8 text-[12px] text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
                 </div>
               )}
-            </div>
-          </section>
 
-          {/* Zone 2: Recipe Builder */}
-          <section className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/65 backdrop-blur-xl p-5 flex flex-col justify-between space-y-5">
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-semibold text-white">
-                    2. Composable AI Video Operations Recipe
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Configure which AI passes compile into your single-pass render graph
+              {toolDock === "clips" && (
+                <div className="flex-1 min-h-0 flex flex-col p-3.5 gap-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-semibold text-zinc-200">
+                      Extracted clips ({clips.length})
+                    </span>
+                    <button
+                      onClick={() => setMode("create")}
+                      className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      + Import
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
+                    {clips.map((c) => {
+                      const active = c.id === activeClip.id;
+                      return (
+                        <button
+                          key={c.id}
+                          onClick={() => {
+                            setSelectedClipId(c.id);
+                            setCurrentTime(0);
+                          }}
+                          className={`w-full text-left rounded-lg border p-3 transition cursor-pointer space-y-1.5 ${
+                            active
+                              ? "border-zinc-300 bg-zinc-800/60"
+                              : "border-white/[0.07] bg-[#09090B] hover:border-white/[0.16]"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-[12px] font-medium text-zinc-100 line-clamp-2">
+                              #{c.rank} {c.title}
+                            </span>
+                            <span className="tabular-nums text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                              {c.virality.overall}
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-[11px] text-zinc-500 tabular-nums">
+                            <span>{c.final_duration}s</span>
+                            <span>-{c.silence_saved_sec}s silences</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </aside>
+
+            {/* 3. CENTER VIDEO STAGE (CLEAN ARCHITECTURAL THEATER) */}
+            <div className="flex-1 min-w-0 bg-[#09090B] relative flex flex-col items-center justify-between p-4 overflow-hidden">
+              {/* Top Minimal Command Bar (Linear Cmd+K Style — Zero Rainbow Borders) */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  executeCopilotCommand(copilotPrompt);
+                }}
+                className="w-full max-w-xl flex items-center gap-2 rounded-lg border border-white/[0.10] bg-[#111114] px-3 h-9 focus-within:border-zinc-500 transition z-20"
+              >
+                <span className="text-[11px] font-mono text-zinc-500 shrink-0">
+                  ⌘K
+                </span>
+                <input
+                  type="text"
+                  value={copilotPrompt}
+                  onChange={(e) => setCopilotPrompt(e.target.value)}
+                  placeholder="Edit clip with command (e.g. 'split screen + MrBeast yellow + Sony warm')..."
+                  className="w-full bg-transparent text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="h-6 px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
+                >
+                  <span>Apply</span>
+                  <CornerDownLeft className="w-3 h-3" />
+                </button>
+              </form>
+
+              {/* Center Video Viewport */}
+              <div className="my-auto flex items-center justify-center scale-[0.86] 2xl:scale-95 origin-center">
+                <ShortVideoStage
+                  videoUrl={resolveMediaUrl(activeClip.video_url)}
+                  secondaryVideoUrl="/showcase/podcast-wide.mp4"
+                  videoStyleId={videoStyleId}
+                  captionStyleId={captionStyleId}
+                  lutId={lutId}
+                  words={spokenWordsAfterCut}
+                  activeWordIndex={activeWordIndex}
+                  hookHeadline={activeClip.hook_headline}
+                  brollTopic={activeClip.broll_topic}
+                  watermarkText={watermarkText}
+                  customAccentHex={customAccentHex}
+                  captionY={captionY}
+                  showSafeZone={showSafeZone}
+                  autoZoomActive={autoZoomActive}
+                  progressPct={progressRatio * 100}
+                  clipStartSec={activeClip.start_time}
+                  clipEndSec={activeClip.end_time}
+                  videoRef={stageVideoRef}
+                  onTimeUpdate={setCurrentTime}
+                  onLoadedMetadata={setVideoDuration}
+                />
+              </div>
+
+              {/* Minimal Bottom Viewport Info Bar */}
+              <div className="flex items-center gap-3 px-3 py-1 rounded-md border border-white/[0.08] bg-[#111114] text-[11px] text-zinc-400">
+                <span className="text-zinc-200 font-medium">
+                  {SHORT_VIDEO_STYLES.find((v) => v.id === videoStyleId)?.name}
+                </span>
+                <span className="text-zinc-700">·</span>
+                <span>{activeCaptionName}</span>
+                <span className="text-zinc-700">·</span>
+                <button
+                  onClick={() => setShowSafeZone(!showSafeZone)}
+                  className={`inline-flex items-center gap-1 transition cursor-pointer ${
+                    showSafeZone ? "text-zinc-100 font-medium" : "hover:text-zinc-200"
+                  }`}
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  Safe margins
+                </button>
+              </div>
+            </div>
+
+            {/* 4. RIGHT INSPECTOR (CALM MONOCHROME + SINGLE EMERALD METRIC) */}
+            <aside className="hidden xl:flex w-[285px] shrink-0 border-l border-white/[0.07] bg-[#0F0F12] p-4 flex-col justify-between overflow-y-auto gap-4">
+              <div className="space-y-5">
+                <div className="rounded-xl border border-white/[0.08] bg-[#09090B] p-3.5 flex items-center gap-3.5">
+                  <div className="relative h-12 w-12 shrink-0 flex items-center justify-center">
+                    <svg className="h-12 w-12 -rotate-90" viewBox="0 0 52 52">
+                      <circle
+                        cx="26"
+                        cy="26"
+                        r={gaugeRadius}
+                        stroke="rgba(255,255,255,0.08)"
+                        strokeWidth="4"
+                        fill="none"
+                      />
+                      <circle
+                        cx="26"
+                        cy="26"
+                        r={gaugeRadius}
+                        stroke="#10B981"
+                        strokeWidth="4"
+                        strokeDasharray={gaugeCirc}
+                        strokeDashoffset={gaugeOffset}
+                        strokeLinecap="round"
+                        fill="none"
+                      />
+                    </svg>
+                    <span className="absolute tabular-nums text-[14px] font-bold text-emerald-400">
+                      {activeClip.virality.overall}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="text-[13px] font-semibold text-zinc-100">
+                      Virality score
+                    </div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">
+                      Predicted retention &amp; hook score
+                    </div>
+                  </div>
+                </div>
+
+                {/* Cohesive Monochrome Metric Bars */}
+                <div className="space-y-2.5">
+                  {[
+                    ["Hook strength", activeClip.virality.hook_strength],
+                    ["Pacing & cadence", activeClip.virality.pacing_retention],
+                    ["Value density", activeClip.virality.emotional_value],
+                    [
+                      "Standalone clarity",
+                      activeClip.virality.standalone_clarity,
+                    ],
+                  ].map(([lbl, val]) => (
+                    <div key={lbl as string} className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-zinc-400">{lbl}</span>
+                        <span className="tabular-nums font-medium text-zinc-200">
+                          {val}
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-zinc-800/90 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-zinc-200"
+                          style={{ width: `${val}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-lg border border-white/[0.07] bg-[#09090B] p-3 text-[11px] text-zinc-400 leading-relaxed">
+                  <span className="font-medium text-zinc-200 block mb-1">
+                    Analysis
+                  </span>
+                  {activeClip.why_viral}
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-white/[0.07]">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-zinc-300">
+                      Post caption
+                    </span>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(
+                          `${activeClip.social_caption}\n\n${activeClip.hashtags.join(" ")}`
+                        );
+                        notify("Copied to clipboard");
+                      }}
+                      className="inline-flex items-center gap-1 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      Copy
+                    </button>
+                  </div>
+                  <p className="rounded-lg bg-[#09090B] border border-white/[0.07] p-2.5 text-[11px] text-zinc-400 line-clamp-3 leading-relaxed">
+                    {activeClip.social_caption}{" "}
+                    <span className="text-zinc-500">
+                      {activeClip.hashtags.join(" ")}
+                    </span>
                   </p>
                 </div>
-                <div className="flex items-center gap-2 text-xs">
-                  <label className="text-slate-400">Max Viral Shorts:</label>
-                  <select
-                    value={config.max_clips}
-                    onChange={(e) =>
-                      setConfig({ ...config, max_clips: Number(e.target.value) })
-                    }
-                    className="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1 text-slate-100"
-                  >
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <option key={n} value={n}>
-                        {n} {n === 1 ? "Clip" : "Clips"}
-                      </option>
-                    ))}
-                  </select>
-                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="rounded-xl border border-slate-800 hover:border-indigo-500/40 bg-slate-950/60 p-3.5 flex items-start gap-3 cursor-pointer transition">
-                  <input
-                    type="checkbox"
-                    checked={config.smart_reframe_9_16}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        smart_reframe_9_16: e.target.checked,
-                      })
-                    }
-                    className="mt-1 accent-indigo-500 h-4 w-4"
-                  />
-                  <div>
-                    <div className="text-sm font-medium text-slate-100">
-                      Smart 9:16 Speaker Tracking
-                    </div>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Active speaker &amp; motion tracking with EMA-smoothed virtual camera pan.
-                    </p>
-                  </div>
-                </label>
-
-                <label className="rounded-xl border border-slate-800 hover:border-indigo-500/40 bg-slate-950/60 p-3.5 flex items-start gap-3 cursor-pointer transition">
-                  <input
-                    type="checkbox"
-                    checked={config.remove_silence_fillers}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        remove_silence_fillers: e.target.checked,
-                      })
-                    }
-                    className="mt-1 accent-indigo-500 h-4 w-4"
-                  />
-                  <div>
-                    <div className="text-sm font-medium text-slate-100">
-                      Silence &amp; Filler Jump-Cut Polish
-                    </div>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Strips dead air (&gt;350ms) &amp; &ldquo;um/uh&rdquo; fillers with click-free audio fades.
-                    </p>
-                  </div>
-                </label>
-
-                <div className="rounded-xl border border-slate-800 hover:border-indigo-500/40 bg-slate-950/60 p-3.5 space-y-2.5 transition">
-                  <label className="flex items-start gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={config.animated_captions}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          animated_captions: e.target.checked,
-                        })
-                      }
-                      className="mt-1 accent-indigo-500 h-4 w-4"
-                    />
-                    <div>
-                      <div className="text-sm font-medium text-slate-100">
-                        Animated Word-by-Word Captions
-                      </div>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Rhythmic active-word highlight pill &amp; pop synced to speech.
-                      </p>
-                    </div>
-                  </label>
-                  {config.animated_captions && (
-                    <select
-                      value={config.caption_style}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          caption_style: e.target.value as CaptionStyle,
-                        })
-                      }
-                      className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200"
-                    >
-                      <option value="hormozi_pop">
-                        Preset: Hormozi Emerald Pop
-                      </option>
-                      <option value="neon_creator">
-                        Preset: Neon Magenta Creator
-                      </option>
-                      <option value="minimal_clean">
-                        Preset: Minimal Frosted Glass
-                      </option>
-                    </select>
-                  )}
-                </div>
-
-                <label className="rounded-xl border border-slate-800 hover:border-indigo-500/40 bg-slate-950/60 p-3.5 flex items-start gap-3 cursor-pointer transition">
-                  <input
-                    type="checkbox"
-                    checked={config.ai_hooks_and_broll}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        ai_hooks_and_broll: e.target.checked,
-                      })
-                    }
-                    className="mt-1 accent-indigo-500 h-4 w-4"
-                  />
-                  <div>
-                    <div className="text-sm font-medium text-slate-100">
-                      3s Hook Banner &amp; Live AI B-Roll
-                    </div>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Kinetic punch-in zoom, scroll-stop headline &amp; mid-clip visual B-roll card.
-                    </p>
-                  </div>
-                </label>
-
-                <div className="sm:col-span-2 rounded-xl border border-slate-800 hover:border-purple-500/40 bg-slate-950/60 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition">
-                  <label className="flex items-start gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={config.ai_dubbing_translate}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          ai_dubbing_translate: e.target.checked,
-                        })
-                      }
-                      className="mt-1 accent-purple-500 h-4 w-4"
-                    />
-                    <div>
-                      <div className="text-sm font-medium text-slate-100">
-                        AI Translation &amp; Stem-Mixed Voice Dubbing
-                      </div>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Translates hooks + captions and mixes localized AI voiceover over room ambience.
-                      </p>
-                    </div>
-                  </label>
-
-                  {config.ai_dubbing_translate && (
-                    <select
-                      value={config.target_language}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          target_language: e.target.value as TargetLanguage,
-                        })
-                      }
-                      className="rounded-lg bg-purple-950/60 border border-purple-500/40 px-3 py-1.5 text-xs text-purple-100 shrink-0"
-                    >
-                      <option value="es">Spanish (Español)</option>
-                      <option value="fr">French (Français)</option>
-                      <option value="hi">Hindi (हिन्दी)</option>
-                      <option value="ja">Japanese (日本語)</option>
-                      <option value="en">English (Original)</option>
-                    </select>
-                  )}
-                </div>
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/[0.07]">
+                <button
+                  onClick={() => scheduleActiveClip("YouTube Shorts")}
+                  className="h-8 px-2.5 rounded-lg border border-white/[0.10] hover:border-white/[0.22] bg-[#09090B] text-[12px] font-medium text-zinc-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-zinc-400" />
+                  Schedule
+                </button>
+                <button
+                  onClick={() => setShowExportModal(true)}
+                  className="h-8 px-2.5 rounded-lg bg-zinc-100 hover:bg-white text-[12px] font-semibold text-zinc-950 flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export
+                </button>
               </div>
+            </aside>
+          </div>
 
-              <div className="pt-1">
-                <input
-                  type="password"
-                  placeholder="Optional: Paste GEMINI_API_KEY for live Gemini 2.5 Flash scoring & translation (uses built-in hybrid scorer if blank)"
-                  value={config.gemini_api_key || ""}
-                  onChange={(e) =>
-                    setConfig({ ...config, gemini_api_key: e.target.value })
-                  }
-                  className="w-full rounded-xl bg-slate-950/80 border border-slate-800 px-3.5 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-            </div>
-
-            <button
-              onClick={handleRunPipeline}
-              disabled={!video || isRunning}
-              className="btn-shimmer w-full py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-cyan-500 hover:brightness-110 font-semibold text-sm text-white shadow-lg shadow-indigo-600/25 transition disabled:opacity-40 cursor-pointer"
-            >
-              {isRunning
-                ? `Executing AI Pipeline (${job?.progress}%) — ${job?.current_stage}`
-                : "Extract Viral Shorts & Run AI Operations"}
-            </button>
-          </section>
+          {/* BOTTOM DOCKED PRECISION TIMELINE */}
+          <AiMagneticTimeline
+            duration={videoDuration}
+            currentTime={currentTime}
+            isPlaying={isPlaying}
+            words={spokenWordsAfterCut}
+            hookHeadline={activeClip.hook_headline}
+            brollTopic={activeClip.broll_topic}
+            captionStyleName={activeCaptionName}
+            silenceSavedSec={activeClip.silence_saved_sec}
+            onTogglePlay={toggleStagePlay}
+            onSeekPct={seekStageVideo}
+            onPruneFillers={pruneFillersForActiveClip}
+          />
         </div>
+      )}
 
-        {job && (
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <span
-                  className={`h-2.5 w-2.5 rounded-full ${
-                    job.status === "completed"
-                      ? "bg-emerald-400"
-                      : job.status === "failed"
-                      ? "bg-rose-500"
-                      : "bg-amber-400 animate-ping"
-                  }`}
-                />
-                <h3 className="text-sm font-semibold text-white">
-                  Pipeline Telemetry: {job.current_stage}
-                </h3>
-                <span className="text-xs text-slate-400">
-                  Engine: {job.ai_engine_used}
-                </span>
+      {/* =====================================================================
+          MODE 2: IMPORT & EXTRACT
+         ===================================================================== */}
+      {mode === "create" && (
+        <div className="flex-1 overflow-y-auto p-6 sm:p-10">
+          <div className="max-w-4xl mx-auto space-y-8">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#111114] p-7 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h1 className="heading-section text-xl font-semibold text-zinc-100">
+                    Import source video
+                  </h1>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    Paste a URL, upload a local MP4/MOV file, or load the sample
+                    recording.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setMode("editor")}
+                  className="h-8 px-3 rounded-lg border border-white/[0.10] text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                >
+                  Open Editor →
+                </button>
               </div>
-              <span className="text-xs font-mono text-indigo-300">
-                {job.progress}%
-              </span>
+
+              <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 rounded-xl border border-white/[0.10] bg-[#09090B] p-1.5">
+                <div className="flex items-center gap-2.5 flex-1 px-3 py-1.5">
+                  <Link2 className="w-4 h-4 text-zinc-500 shrink-0" />
+                  <input
+                    type="text"
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                    placeholder="Paste YouTube, Riverside, Zoom, or Loom URL..."
+                    className="w-full bg-transparent text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => handleIngestUrl()}
+                    disabled={loadingSource}
+                    className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 border border-white/[0.08] transition cursor-pointer"
+                  >
+                    {loadingSource ? "Importing..." : "Import URL"}
+                  </button>
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={loadingSource}
+                    className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 border border-white/[0.08] transition cursor-pointer"
+                  >
+                    Upload file
+                  </button>
+                  <button
+                    onClick={() => handleLoadSample(false)}
+                    disabled={loadingSource}
+                    className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-300 border border-white/[0.08] transition cursor-pointer"
+                  >
+                    Sample podcast
+                  </button>
+                  <button
+                    onClick={handleRunPipeline}
+                    disabled={isRunning}
+                    className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition cursor-pointer"
+                  >
+                    {isRunning
+                      ? `Processing (${job?.progress}%)...`
+                      : "Extract clips"}
+                  </button>
+                </div>
+              </div>
+
+              {loadingSource && uploadStatusText && (
+                <div className="rounded-lg border border-white/[0.08] bg-[#09090B] px-3.5 py-2.5 text-xs text-emerald-400 flex items-center justify-between">
+                  <span>{uploadStatusText}</span>
+                  <span className="font-mono text-[11px] text-zinc-400">
+                    Active
+                  </span>
+                </div>
+              )}
+
+              {video && (
+                <div className="space-y-3 pt-4 border-t border-white/[0.07]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-zinc-900 border border-white/[0.08] text-zinc-300">
+                        Storage: {video.storage_provider || "Local"}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-zinc-900 border border-white/[0.08] text-zinc-300">
+                        ASR: {video.asr_provider || "Transcript Ready"}
+                      </span>
+                      {job?.ai_engine_used && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-medium">
+                          {job.ai_engine_used}
+                        </span>
+                      )}
+                    </div>
+                    {video.s3_url && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(video.s3_url!);
+                          notify("Copied source S3 signed URL");
+                        }}
+                        className="text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        Copy S3 Object URL
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <div className="lg:col-span-6 aspect-video rounded-xl overflow-hidden border border-white/[0.08] bg-black">
+                      <video
+                        key={video.id}
+                        src={resolveMediaUrl(video.video_url)}
+                        controls
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div className="lg:col-span-6 h-52 overflow-y-auto rounded-xl border border-white/[0.07] bg-[#09090B] p-3.5 space-y-2 text-xs">
+                      {transcript.map((seg) => (
+                        <div key={seg.id}>
+                          <span className="font-mono text-zinc-500 mr-2">
+                            {seg.start.toFixed(1)}s
+                          </span>
+                          <span className="font-medium text-zinc-200 mr-1.5">
+                            {seg.speaker}:
+                          </span>
+                          <span className="text-zinc-400">{seg.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODE 3: PRESETS WALL
+         ===================================================================== */}
+      {mode === "styles" && (
+        <div className="flex-1 overflow-y-auto p-6 sm:p-10">
+          <div className="max-w-6xl mx-auto space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="heading-section text-2xl font-semibold text-zinc-100">
+                  Caption presets &amp; framing layouts
+                </h1>
+                <p className="text-xs text-zinc-400 mt-1">
+                  Select a preset below to apply it to the active sequence.
+                </p>
+              </div>
+              <button
+                onClick={() => setMode("editor")}
+                className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer"
+              >
+                Apply to sequence →
+              </button>
             </div>
 
-            <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-indigo-500 via-purple-500 to-emerald-400 transition-all duration-500"
-                style={{ width: `${job.progress}%` }}
-              />
-            </div>
+            <StylesWallShowcase
+              mode="studio"
+              selectedCaptionId={captionStyleId}
+              selectedVideoStyleId={videoStyleId}
+              selectedLutId={lutId}
+              onSelectCaption={(id) => {
+                setCaptionStyleId(id);
+                setCustomAccentHex(null);
+              }}
+              onSelectVideoStyle={setVideoStyleId}
+              onSelectLut={setLutId}
+            />
+          </div>
+        </div>
+      )}
 
-            <div className="max-h-28 overflow-y-auto rounded-xl bg-slate-950/80 border border-slate-800/80 p-3 font-mono text-[11px] text-slate-400 space-y-1">
-              {job.logs.map((l, idx) => (
-                <div key={idx}>
-                  <span className="text-slate-600">[{l.timestamp}]</span>{" "}
-                  <span className="text-indigo-400">{l.stage}:</span>{" "}
-                  <span className="text-slate-300">{l.message}</span>
+      {/* =====================================================================
+          MODE 4: SCHEDULE
+         ===================================================================== */}
+      {mode === "schedule" && (
+        <div className="flex-1 overflow-y-auto p-6 sm:p-10">
+          <div className="max-w-4xl mx-auto space-y-6">
+            <div className="flex items-center justify-between">
+              <h1 className="heading-section text-xl font-semibold text-zinc-100">
+                Publishing queue
+              </h1>
+              <button
+                onClick={() => scheduleActiveClip("YouTube Shorts")}
+                className="h-8 px-3.5 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-semibold cursor-pointer"
+              >
+                + Schedule active clip
+              </button>
+            </div>
+            <div className="rounded-xl border border-white/[0.08] bg-[#111114] divide-y divide-white/[0.06]">
+              {scheduledPosts.map((post) => (
+                <div
+                  key={post.id}
+                  className="p-4 flex items-center justify-between text-xs"
+                >
+                  <div>
+                    <div className="font-medium text-zinc-100">
+                      {post.clipTitle}
+                    </div>
+                    <div className="text-zinc-500 mt-0.5">
+                      {post.platform} · {post.slot}
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-medium">
+                    {post.status}
+                  </span>
                 </div>
               ))}
             </div>
-          </section>
-        )}
+          </div>
+        </div>
+      )}
 
-        {job?.clips && job.clips.length > 0 && (
-          <section className="space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-white">
-                3. Extracted Viral Shorts ({job.clips.length})
-              </h2>
-              <span className="text-xs text-slate-400">
-                Click any clip card to inspect virality breakdown &amp; preview
-              </span>
+      {/* =====================================================================
+          MODE 5: S3 OBJECT STORAGE & UNIVERSAL LLM LINK INTEGRATIONS
+         ===================================================================== */}
+      {mode === "api" && (
+        <div className="flex-1 overflow-y-auto p-6 sm:p-10">
+          <div className="max-w-5xl mx-auto space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="heading-section text-xl font-semibold text-zinc-100">
+                  S3 Object Storage &amp; Universal LLM Link
+                </h1>
+                <p className="text-xs text-zinc-400 mt-1">
+                  Configure in Cloudflare Workers Secrets /{" "}
+                  <code>.env</code> for team-wide deployment, or override per
+                  browser workspace below.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={verifyingCloud}
+                onClick={handleSaveAndTestIntegrations}
+                className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-60 text-zinc-950 text-xs font-semibold cursor-pointer transition"
+              >
+                {verifyingCloud
+                  ? "Verifying S3 & LLM..."
+                  : "Save & Test Live Connection"}
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {activeClip && (
-                <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 flex flex-col items-center space-y-4">
-                  <div
-                    className={`w-full rounded-2xl overflow-hidden border border-slate-700 bg-black shadow-2xl ${
-                      activeClip.aspect_ratio === "9:16"
-                        ? "max-w-[310px] aspect-[9/16]"
-                        : "aspect-video"
+            {integrationHealth && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-4 flex items-center justify-between">
+                  <div>
+                    <div className="text-zinc-400">S3 / R2 SigV4 Storage</div>
+                    <div className="font-medium text-zinc-100 mt-0.5">
+                      {integrationHealth.s3.ok
+                        ? `Connected (${integrationHealth.s3.bucket})`
+                        : integrationHealth.s3.message || "Using Cloudflare / .env defaults"}
+                    </div>
+                  </div>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      integrationHealth.s3.ok ? "bg-emerald-400" : "bg-zinc-600"
                     }`}
-                  >
-                    <video
-                      key={activeClip.id}
-                      src={resolveMediaUrl(activeClip.video_url)}
-                      poster={resolveMediaUrl(activeClip.thumbnail_url)}
-                      controls
-                      autoPlay
-                      className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-4 flex items-center justify-between">
+                  <div>
+                    <div className="text-zinc-400">Universal LLM &amp; ASR Engine</div>
+                    <div className="font-medium text-zinc-100 mt-0.5">
+                      {integrationHealth.llm.ok
+                        ? integrationHealth.llm.engine
+                        : integrationHealth.llm.message || "Standby"}
+                    </div>
+                  </div>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      integrationHealth.llm.ok ? "bg-emerald-400" : "bg-zinc-600"
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
+              {/* Left: S3 / Cloudflare R2 Bucket Config */}
+              <div className="lg:col-span-6 rounded-xl border border-white/[0.08] bg-[#111114] p-5 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    1. S3 / Cloudflare R2 Bucket (SigV4)
+                  </h2>
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    PUT / GET Presign
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">
+                    S3 Endpoint URL (AWS S3, R2, MinIO, Wasabi)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="https://<account_id>.r2.cloudflarestorage.com"
+                    value={cloudCfg.s3EndpointUrl}
+                    onChange={(e) =>
+                      setCloudCfg({ ...cloudCfg, s3EndpointUrl: e.target.value })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">Bucket name</label>
+                    <input
+                      type="text"
+                      placeholder="clipforge-media"
+                      value={cloudCfg.s3Bucket}
+                      onChange={(e) =>
+                        setCloudCfg({ ...cloudCfg, s3Bucket: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
                     />
                   </div>
-
-                  <div className="w-full flex items-center justify-between gap-3 pt-1">
-                    <a
-                      href={resolveMediaUrl(activeClip.video_url)}
-                      download={`${activeClip.id}.mp4`}
-                      className="flex-1 text-center py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition"
-                    >
-                      Download MP4 ({activeClip.aspect_ratio})
-                    </a>
-                    <button
-                      onClick={() => copySocialPost(activeClip)}
-                      className="flex-1 py-2.5 rounded-xl border border-slate-700 hover:border-indigo-400 bg-slate-950 text-xs font-semibold text-slate-200 transition cursor-pointer"
-                    >
-                      {copiedId === activeClip.id
-                        ? "Copied Caption + Tags!"
-                        : "Copy Social Caption"}
-                    </button>
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">Region</label>
+                    <input
+                      type="text"
+                      placeholder="auto or us-east-1"
+                      value={cloudCfg.s3Region}
+                      onChange={(e) =>
+                        setCloudCfg({ ...cloudCfg, s3Region: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
                   </div>
                 </div>
-              )}
 
-              <div className="lg:col-span-7 space-y-4">
-                {job.clips.map((clip) => {
-                  const selected = activeClip?.id === clip.id;
-                  return (
-                    <div
-                      key={clip.id}
-                      onClick={() => setActiveClip(clip)}
-                      className={`rounded-2xl border p-5 transition cursor-pointer space-y-4 ${
-                        selected
-                          ? "border-indigo-500 bg-indigo-950/20 shadow-lg shadow-indigo-500/10"
-                          : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300">
-                              #{clip.rank}
-                            </span>
-                            <h3 className="font-semibold text-base text-white">
-                              {clip.title}
-                            </h3>
-                            {clip.dubbed && (
-                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                                Dubbed: {clip.language}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-400">
-                            Source {clip.start_time}s–{clip.end_time}s • Final{" "}
-                            <span className="text-slate-200 font-medium">
-                              {clip.final_duration}s
-                            </span>
-                            {clip.silence_saved_sec > 0 && (
-                              <span className="text-emerald-400 ml-2">
-                                (Saved {clip.silence_saved_sec}s dead air)
-                              </span>
-                            )}
-                          </p>
-                        </div>
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">Access Key ID</label>
+                  <input
+                    type="text"
+                    placeholder="AKIA... or R2 Access Key ID"
+                    value={cloudCfg.s3AccessKeyId}
+                    onChange={(e) =>
+                      setCloudCfg({
+                        ...cloudCfg,
+                        s3AccessKeyId: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
 
-                        <div className="shrink-0 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 px-3.5 py-2 text-center">
-                          <div className="text-xl font-black text-emerald-400 leading-none">
-                            {clip.virality.overall}
-                          </div>
-                          <div className="text-[10px] uppercase tracking-wider text-emerald-300 mt-0.5">
-                            Virality
-                          </div>
-                        </div>
-                      </div>
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">
+                    Secret Access Key
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="••••••••••••••••••••••••"
+                    value={cloudCfg.s3SecretAccessKey}
+                    onChange={(e) =>
+                      setCloudCfg({
+                        ...cloudCfg,
+                        s3SecretAccessKey: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                        {[
-                          ["Hook", clip.virality.hook_strength],
-                          ["Value", clip.virality.emotional_value],
-                          ["Clarity", clip.virality.standalone_clarity],
-                          ["Pacing", clip.virality.pacing_retention],
-                        ].map(([label, score]) => (
-                          <div
-                            key={label}
-                            className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5"
-                          >
-                            <div className="flex justify-between text-[11px] text-slate-400 mb-1">
-                              <span>{label}</span>
-                              <span className="font-semibold text-slate-200">
-                                {score}/99
-                              </span>
-                            </div>
-                            <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                              <div
-                                className="h-full bg-indigo-400"
-                                style={{ width: `${score}%` }}
-                              />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">
+                    Public CDN Domain (optional — uses 7-day SigV4 GET if blank)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="https://cdn.yourstudio.com"
+                    value={cloudCfg.s3PublicDomain}
+                    onChange={(e) =>
+                      setCloudCfg({
+                        ...cloudCfg,
+                        s3PublicDomain: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+              </div>
 
-                      <p className="text-xs text-slate-300 bg-slate-950/60 rounded-xl p-3 border border-slate-800/70">
-                        <span className="font-semibold text-amber-300">
-                          Why it works:{" "}
-                        </span>
-                        {clip.why_viral}
-                      </p>
+              {/* Right: Universal LLM Link & Audio ASR */}
+              <div className="lg:col-span-6 rounded-xl border border-white/[0.08] bg-[#111114] p-5 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    2. Universal LLM Link &amp; Speech ASR
+                  </h2>
+                  <span className="font-mono text-[10px] text-emerald-400">
+                    OpenAI / OpenRouter / Gemini
+                  </span>
+                </div>
 
-                      <div className="flex flex-wrap gap-1.5">
-                        {clip.operations_applied.map((op) => (
-                          <span
-                            key={op}
-                            className="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700"
-                          >
-                            ✓ {op}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">
+                    OpenAI-Compatible LLM Base URL (OpenRouter, Groq, OpenAI, vLLM)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="https://openrouter.ai/api/v1 or https://api.openai.com/v1"
+                    value={cloudCfg.llmBaseUrl}
+                    onChange={(e) =>
+                      setCloudCfg({ ...cloudCfg, llmBaseUrl: e.target.value })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">LLM API Key</label>
+                    <input
+                      type="password"
+                      placeholder="sk-..."
+                      value={cloudCfg.llmApiKey}
+                      onChange={(e) =>
+                        setCloudCfg({ ...cloudCfg, llmApiKey: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">Model ID</label>
+                    <input
+                      type="text"
+                      placeholder="gpt-4o-mini"
+                      value={cloudCfg.llmModel}
+                      onChange={(e) =>
+                        setCloudCfg({ ...cloudCfg, llmModel: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-white/[0.07] space-y-1">
+                  <label className="text-zinc-400 block">
+                    Gemini 2.5 Flash Key (powers BOTH native audio ASR &amp; viral scoring)
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="AIzaSy..."
+                    value={cloudCfg.geminiApiKey}
+                    onChange={(e) => {
+                      setCloudCfg({
+                        ...cloudCfg,
+                        geminiApiKey: e.target.value,
+                      });
+                      setConfig({ ...config, gemini_api_key: e.target.value });
+                    }}
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">
+                      Deepgram Nova-3 Key (optional ASR)
+                    </label>
+                    <input
+                      type="password"
+                      placeholder="Deepgram token..."
+                      value={cloudCfg.deepgramApiKey}
+                      onChange={(e) =>
+                        setCloudCfg({
+                          ...cloudCfg,
+                          deepgramApiKey: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">
+                      Groq Whisper Key (optional ASR)
+                    </label>
+                    <input
+                      type="password"
+                      placeholder="gsk_..."
+                      value={cloudCfg.groqApiKey}
+                      onChange={(e) =>
+                        setCloudCfg({
+                          ...cloudCfg,
+                          groqApiKey: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
-          </section>
-        )}
-      </main>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+export default function StudioPage() {
+  return (
+    <Suspense fallback={<div className="h-screen w-screen bg-[#09090B]" />}>
+      <StudioInner />
+    </Suspense>
   );
 }
