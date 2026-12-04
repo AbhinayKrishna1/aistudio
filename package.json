@@ -1,0 +1,13 @@
+{
+  "name": "clipforge-cloudflare-root",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-cloudflare.mjs",
+    "build:cloudflare": "node scripts/build-cloudflare.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

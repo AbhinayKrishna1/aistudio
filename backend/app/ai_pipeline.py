@@ -131,10 +131,18 @@ def build_transcript_for_video(
     wav_path: Path,
     sidecar_json: Optional[Path] = None,
 ) -> List[TranscriptSegment]:
-    """Load word-accurate transcript from sidecar if available, or build acoustic speech segments for custom videos."""
+    """Load word-accurate transcript from sidecar, multi-provider Whisper/Deepgram ASR, or acoustic VAD fallback."""
     if sidecar_json and sidecar_json.exists():
         raw = json.loads(sidecar_json.read_text())
         return [TranscriptSegment(**item) for item in raw]
+
+    from .transcription import transcribe_audio_multi_provider
+
+    asr_result = transcribe_audio_multi_provider(wav_path)
+    if asr_result is not None:
+        asr_segments, _provider_name = asr_result
+        if asr_segments:
+            return asr_segments
 
     meta = probe_video(video_path)
     duration = float(meta["duration"])
@@ -919,9 +927,17 @@ def render_viral_short(
                 None,
             )
             if active_group:
-                style = config.caption_style
+                style_str = str(config.caption_style).lower()
+                is_upper = any(
+                    k in style_str
+                    for k in ("mozi", "hormozi", "beast", "slam", "neon", "cyber", "karaoke", "fire", "punch")
+                )
+                is_minimal = any(
+                    k in style_str
+                    for k in ("minimal", "boardroom", "huberman", "fridman", "bloomberg", "wsj", "glass")
+                )
                 words_disp = [
-                    w.word.upper() if (style == CaptionStyle.HORMOZI_POP and active_lang in {"en", "es", "fr"}) else w.word
+                    w.word.upper() if (is_upper and active_lang in {"en", "es", "fr"}) else w.word
                     for w in active_group
                 ]
                 sep = "" if active_lang == "ja" else "  "
@@ -933,7 +949,7 @@ def render_viral_short(
                 base_y = int(out_h * (0.76 if config.smart_reframe_9_16 else 0.78))
                 cur_x = max(20, (out_w - total_line_w) // 2)
 
-                if style == CaptionStyle.MINIMAL_CLEAN:
+                if is_minimal:
                     draw.rounded_rectangle(
                         (max(12, cur_x - 18), base_y - 12, min(out_w - 12, cur_x + total_line_w + 18), base_y + 46),
                         radius=14,
@@ -945,15 +961,21 @@ def render_viral_short(
                     y_draw = base_y - (5 if is_active else 0)
 
                     if is_active:
-                        if style == CaptionStyle.HORMOZI_POP:
-                            pill_color = (34, 197, 94, 245)
-                            txt_color = (255, 255, 255, 255)
-                        elif style == CaptionStyle.NEON_CREATOR:
+                        if any(k in style_str for k in ("beast", "gold", "yellow", "amber", "cinema")):
+                            pill_color = (250, 204, 21, 245)
+                            txt_color = (15, 23, 42, 255)
+                        elif any(k in style_str for k in ("neon", "cyber", "karaoke", "pink", "violet", "twitch")):
                             pill_color = (217, 70, 239, 240)
                             txt_color = (255, 255, 255, 255)
-                        else:
-                            pill_color = (56, 189, 248, 225)
+                        elif any(k in style_str for k in ("fire", "red", "crimson", "ted", "valorant")):
+                            pill_color = (239, 68, 68, 245)
+                            txt_color = (255, 255, 255, 255)
+                        elif is_minimal or "cyan" in style_str or "plasma" in style_str:
+                            pill_color = (56, 189, 248, 235)
                             txt_color = (15, 23, 42, 255)
+                        else:
+                            pill_color = (74, 222, 128, 245)
+                            txt_color = (10, 15, 20, 255)
                         draw.rounded_rectangle(
                             (cur_x - 8, y_draw - 6, cur_x + w_px + 8, y_draw + 38),
                             radius=10,
@@ -963,7 +985,7 @@ def render_viral_short(
                         txt_color = (248, 250, 252, 245)
 
                     # Crisp dark outline stroke for legibility on any video footage
-                    if style != CaptionStyle.MINIMAL_CLEAN or not is_active:
+                    if not is_minimal or not is_active:
                         for ox, oy in ((-2, -2), (2, -2), (-2, 2), (2, 2), (0, 3)):
                             draw.text((cur_x + ox, y_draw + oy), txt, fill=(0, 0, 0, 235), font=font_caption)
 
@@ -993,7 +1015,7 @@ def render_viral_short(
     if config.remove_silence_fillers:
         ops_applied.append(f"Jump-Cut Polish (-{silence_saved:.1f}s)")
     if config.animated_captions:
-        ops_applied.append(f"Word Captions ({config.caption_style.value})")
+        ops_applied.append(f"Word Captions ({config.caption_style})")
     if config.ai_hooks_and_broll:
         ops_applied.append("AI Hook + Live B-Roll")
     if dubbed_applied:

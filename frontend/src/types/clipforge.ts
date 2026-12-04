@@ -1,4 +1,5 @@
-export type CaptionStyle = "hormozi_pop" | "neon_creator" | "minimal_clean";
+export type CaptionStyle = string;
+export type ShortVideoStyle = string;
 export type TargetLanguage = "en" | "es" | "fr" | "hi" | "ja";
 
 export interface WordToken {
@@ -35,6 +36,8 @@ export interface VideoAsset {
 export interface OperationsConfig {
   extract_viral_clips: boolean;
   smart_reframe_9_16: boolean;
+  video_style?: ShortVideoStyle;
+  color_lut?: string;
   animated_captions: boolean;
   caption_style: CaptionStyle;
   remove_silence_fillers: boolean;
