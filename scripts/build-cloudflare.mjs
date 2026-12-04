@@ -15,7 +15,14 @@ const frontendDir = path.join(rootDir, "frontend");
 const apiRouteDir = path.join(frontendDir, "src", "app", "api");
 const stashedApiDir = path.join(rootDir, ".tmp_cf_api_routes");
 const outDir = path.join(frontendDir, "out");
-const MAX_CF_ASSET_BYTES = 25 * 1024 * 1024; // 25 MiB Cloudflare Workers Static Assets limit
+const MAX_CF_ASSET_BYTES = 25 * 1024 * 1024; // 25 MiB Cloudflare Static Assets per-file limit
+
+// Strip outer `npm run` config variables so nested `npm ci` inside `frontend/` runs cleanly
+const cleanChildEnv = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => !key.toLowerCase().startsWith("npm_") && key !== "INIT_CWD"
+  )
+);
 
 function walkFiles(dir, acc = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -29,13 +36,19 @@ function walkFiles(dir, acc = []) {
   return acc;
 }
 
-console.log("[ClipForge Cloudflare Build] Installing frontend dependencies via npm ci...");
-execFileSync("npm", ["ci"], { cwd: frontendDir, stdio: "inherit" });
+console.log("[ClipForge Cloudflare Build] Installing frontend dependencies (including Tailwind & TypeScript)...");
+execFileSync("npm", ["ci", "--include=dev", "--no-audit", "--no-fund"], {
+  cwd: frontendDir,
+  stdio: "inherit",
+  env: {
+    ...cleanChildEnv,
+    NODE_ENV: "development",
+  },
+});
 
-// Clean previous static output
 rmSync(outDir, { recursive: true, force: true });
 
-// Stash Next.js dynamic `/api` route handlers during static export because
+// Temporarily stash Next.js dynamic `/api` route handlers during static export because
 // `src/worker.js` serves `/api/*` natively on Cloudflare Workers (`run_worker_first`).
 let stashed = false;
 if (existsSync(apiRouteDir)) {
@@ -50,7 +63,8 @@ try {
     cwd: frontendDir,
     stdio: "inherit",
     env: {
-      ...process.env,
+      ...cleanChildEnv,
+      NODE_ENV: "production",
       CLOUDFLARE_STATIC_EXPORT: "1",
     },
   });
@@ -65,7 +79,6 @@ if (!existsSync(path.join(outDir, "index.html"))) {
   process.exit(1);
 }
 
-// Ensure Cloudflare static asset caching & range headers are present
 writeFileSync(
   path.join(outDir, "_headers"),
   [
@@ -79,7 +92,6 @@ writeFileSync(
   ].join("\n")
 );
 
-// Verify all static files stay below Cloudflare's 25 MiB per-file limit
 const exportedFiles = walkFiles(outDir);
 for (const filePath of exportedFiles) {
   const { size } = statSync(filePath);

@@ -24,6 +24,8 @@ interface ShortVideoStageProps {
   autoZoomActive?: boolean;
   eyeContactActive?: boolean;
   progressPct?: number;
+  clipStartSec?: number;
+  clipEndSec?: number;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onTimeUpdate?: (currentTime: number) => void;
   onLoadedMetadata?: (duration: number) => void;
@@ -46,11 +48,28 @@ export default function ShortVideoStage({
   showSafeZone = false,
   autoZoomActive = false,
   progressPct = 35,
+  clipStartSec,
+  clipEndSec,
   videoRef,
   onTimeUpdate,
   onLoadedMetadata,
   muted = false,
 }: ShortVideoStageProps) {
+  const cleanSrc = videoUrl.split("#")[0];
+  const isPreSlicedShowcase = cleanSrc.includes("/showcase/short-");
+  const enforceWindow =
+    !isPreSlicedShowcase &&
+    typeof clipStartSec === "number" &&
+    typeof clipEndSec === "number" &&
+    clipEndSec > clipStartSec + 1;
+
+  React.useEffect(() => {
+    const v = videoRef?.current;
+    if (!v || !enforceWindow || clipStartSec === undefined) return;
+    if (v.readyState >= 1) {
+      v.currentTime = clipStartSec;
+    }
+  }, [cleanSrc, enforceWindow, clipStartSec, clipEndSec, videoRef]);
   const layoutSpec =
     SHORT_VIDEO_STYLES.find((s) => s.id === videoStyleId) ||
     SHORT_VIDEO_STYLES[0];
@@ -73,15 +92,32 @@ export default function ShortVideoStage({
 
   const sharedVideoProps = {
     ref: videoRef,
-    src: videoUrl,
+    src: cleanSrc,
     autoPlay: true,
-    loop: true,
+    loop: !enforceWindow,
     muted,
     playsInline: true,
-    onTimeUpdate: (e: React.SyntheticEvent<HTMLVideoElement>) =>
-      onTimeUpdate?.(e.currentTarget.currentTime),
-    onLoadedMetadata: (e: React.SyntheticEvent<HTMLVideoElement>) =>
-      onLoadedMetadata?.(e.currentTarget.duration || 15),
+    onTimeUpdate: (e: React.SyntheticEvent<HTMLVideoElement>) => {
+      const el = e.currentTarget;
+      if (enforceWindow && clipStartSec !== undefined && clipEndSec !== undefined) {
+        if (el.currentTime >= clipEndSec || el.currentTime < clipStartSec - 0.25) {
+          el.currentTime = clipStartSec;
+          el.play().catch(() => {});
+        }
+        onTimeUpdate?.(Math.max(0, el.currentTime - clipStartSec));
+      } else {
+        onTimeUpdate?.(el.currentTime);
+      }
+    },
+    onLoadedMetadata: (e: React.SyntheticEvent<HTMLVideoElement>) => {
+      const el = e.currentTarget;
+      if (enforceWindow && clipStartSec !== undefined && clipEndSec !== undefined) {
+        el.currentTime = clipStartSec;
+        onLoadedMetadata?.(Math.max(2, clipEndSec - clipStartSec));
+      } else {
+        onLoadedMetadata?.(el.duration || 15);
+      }
+    },
   };
 
   return (

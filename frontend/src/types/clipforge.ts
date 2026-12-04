@@ -29,6 +29,10 @@ export interface VideoAsset {
   height: number;
   fps: number;
   video_url: string;
+  s3_url?: string | null;
+  s3_key?: string | null;
+  storage_provider?: string;
+  asr_provider?: string;
   is_sample: boolean;
   created_at: string;
 }
@@ -75,6 +79,7 @@ export interface ViralClipResult {
   dubbed: boolean;
   aspect_ratio: string;
   video_url: string;
+  s3_render_url?: string | null;
   thumbnail_url: string;
   transcript_preview: string;
   operations_applied: string[];

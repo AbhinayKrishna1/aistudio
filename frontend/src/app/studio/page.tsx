@@ -38,7 +38,6 @@ import { COLOR_GRADE_LUTS, SHORT_VIDEO_STYLES } from "@/lib/videoStyles";
 import {
   OperationsConfig,
   PipelineJob,
-  TargetLanguage,
   TranscriptSegment,
   VideoAsset,
   ViralClipResult,
@@ -59,6 +58,14 @@ import {
   renderAndDownloadEditedVideo,
   StudioExportSpec,
 } from "@/lib/exporters";
+import {
+  CloudIntegrationsConfig,
+  DEFAULT_CLOUD_CONFIG,
+  IntegrationHealthStatus,
+  loadCloudConfig,
+  saveCloudConfig,
+  verifyCloudIntegrations,
+} from "@/lib/cloudConfig";
 
 type TopWorkspaceMode = "editor" | "create" | "styles" | "schedule" | "api";
 type EditorToolDock = "captions" | "layouts" | "script" | "polish" | "clips";
@@ -272,13 +279,19 @@ function StudioInner() {
       status: "Scheduled",
     },
   ]);
-  const [sdkLang, setSdkLang] = useState<"curl" | "python" | "ts">("ts");
   const [loadingSource, setLoadingSource] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [session, setSession] = useState<WorkspaceSession | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStatusText, setExportStatusText] = useState("");
+  const [lastS3RenderUrl, setLastS3RenderUrl] = useState<string | null>(null);
+  const [uploadStatusText, setUploadStatusText] = useState("");
+  const [cloudCfg, setCloudCfg] =
+    useState<CloudIntegrationsConfig>(DEFAULT_CLOUD_CONFIG);
+  const [integrationHealth, setIntegrationHealth] =
+    useState<IntegrationHealthStatus | null>(null);
+  const [verifyingCloud, setVerifyingCloud] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const demoTriggeredRef = useRef(false);
@@ -293,6 +306,7 @@ function StudioInner() {
 
   useEffect(() => {
     setSession(getStoredSession());
+    setCloudCfg(loadCloudConfig());
   }, []);
 
   useEffect(() => {
@@ -346,15 +360,23 @@ function StudioInner() {
 
   async function processUploadedFile(file: File) {
     setLoadingSource(true);
+    setUploadStatusText("Reading media container...");
     try {
-      const asset = await uploadVideoFile(file);
+      const asset = await uploadVideoFile(file, (msg) =>
+        setUploadStatusText(msg)
+      );
       setVideo(asset);
       const segs = await fetchTranscript(asset.id);
       setTranscript(segs);
       setMode("create");
-      notify(`Imported ${asset.title}`);
+      notify(
+        asset.s3_key
+          ? `Uploaded to S3 & transcribed via ${asset.asr_provider}`
+          : `Imported ${asset.title}`
+      );
     } finally {
       setLoadingSource(false);
+      setUploadStatusText("");
     }
   }
 
@@ -406,21 +428,46 @@ function StudioInner() {
     setExportProgress(6);
     setExportStatusText("Preparing sequence timeline...");
     try {
-      await renderAndDownloadEditedVideo(
+      const result = await renderAndDownloadEditedVideo(
         buildCurrentExportSpec(),
         (pct, statusLabel) => {
           setExportProgress(pct);
           setExportStatusText(statusLabel);
         }
       );
+      if (result.s3DeliveryUrl) {
+        setLastS3RenderUrl(result.s3DeliveryUrl);
+      }
       setShowExportModal(false);
-      notify("Rendered & downloaded edited video");
+      notify(
+        result.s3DeliveryUrl
+          ? "Rendered & synced edited clip to S3"
+          : "Rendered & downloaded edited video"
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : "Export failed");
     } finally {
       setExportBusy(false);
       setExportProgress(0);
       setExportStatusText("");
+    }
+  }
+
+  async function handleSaveAndTestIntegrations() {
+    saveCloudConfig(cloudCfg);
+    setVerifyingCloud(true);
+    try {
+      const health = await verifyCloudIntegrations(cloudCfg);
+      setIntegrationHealth(health);
+      notify(
+        `Saved · S3: ${health.s3.ok ? "Connected" : "Off"} · LLM: ${
+          health.llm.ok ? health.llm.engine : "Standby"
+        }`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Verification check failed");
+    } finally {
+      setVerifyingCloud(false);
     }
   }
 
@@ -550,8 +597,15 @@ function StudioInner() {
     const v = stageVideoRef.current;
     if (!v || !v.duration) return;
     const clamped = Math.max(0, Math.min(1, pct));
-    v.currentTime = clamped * v.duration;
-    setCurrentTime(v.currentTime);
+    const isPreSliced = activeClip.video_url.includes("/showcase/short-");
+    if (!isPreSliced && activeClip.end_time > activeClip.start_time + 1) {
+      const span = activeClip.end_time - activeClip.start_time;
+      v.currentTime = activeClip.start_time + clamped * span;
+      setCurrentTime(clamped * span);
+    } else {
+      v.currentTime = clamped * v.duration;
+      setCurrentTime(v.currentTime);
+    }
   }
 
   function scheduleActiveClip(
@@ -676,6 +730,26 @@ function StudioInner() {
               </div>
             )}
 
+            {(lastS3RenderUrl || activeClip.s3_render_url) && (
+              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] p-2.5 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-emerald-400 font-medium truncate">
+                  Synced to S3 Cloud Object Storage
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(
+                      (lastS3RenderUrl || activeClip.s3_render_url)!
+                    );
+                    notify("Copied S3 signed URL");
+                  }}
+                  className="px-2 py-0.5 rounded bg-zinc-900 border border-white/10 text-zinc-200 hover:text-white shrink-0 cursor-pointer"
+                >
+                  Copy S3 URL
+                </button>
+              </div>
+            )}
+
             <div className="space-y-2 pt-1">
               <button
                 type="button"
@@ -756,7 +830,7 @@ function StudioInner() {
               ["create", "Import", FolderPlus],
               ["styles", "Presets", Palette],
               ["schedule", "Schedule", Calendar],
-              ["api", "API", Code2],
+              ["api", "S3 & LLM", Code2],
             ] as const
           ).map(([id, label, Icon]) => {
             const active = mode === id;
@@ -1224,6 +1298,8 @@ function StudioInner() {
                   showSafeZone={showSafeZone}
                   autoZoomActive={autoZoomActive}
                   progressPct={progressRatio * 100}
+                  clipStartSec={activeClip.start_time}
+                  clipEndSec={activeClip.end_time}
                   videoRef={stageVideoRef}
                   onTimeUpdate={setCurrentTime}
                   onLoadedMetadata={setVideoDuration}
@@ -1458,28 +1534,67 @@ function StudioInner() {
                 </div>
               </div>
 
+              {loadingSource && uploadStatusText && (
+                <div className="rounded-lg border border-white/[0.08] bg-[#09090B] px-3.5 py-2.5 text-xs text-emerald-400 flex items-center justify-between">
+                  <span>{uploadStatusText}</span>
+                  <span className="font-mono text-[11px] text-zinc-400">
+                    Active
+                  </span>
+                </div>
+              )}
+
               {video && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-4 border-t border-white/[0.07]">
-                  <div className="lg:col-span-6 aspect-video rounded-xl overflow-hidden border border-white/[0.08] bg-black">
-                    <video
-                      key={video.id}
-                      src={resolveMediaUrl(video.video_url)}
-                      controls
-                      className="w-full h-full object-contain"
-                    />
+                <div className="space-y-3 pt-4 border-t border-white/[0.07]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-zinc-900 border border-white/[0.08] text-zinc-300">
+                        Storage: {video.storage_provider || "Local"}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-zinc-900 border border-white/[0.08] text-zinc-300">
+                        ASR: {video.asr_provider || "Transcript Ready"}
+                      </span>
+                      {job?.ai_engine_used && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-medium">
+                          {job.ai_engine_used}
+                        </span>
+                      )}
+                    </div>
+                    {video.s3_url && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(video.s3_url!);
+                          notify("Copied source S3 signed URL");
+                        }}
+                        className="text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        Copy S3 Object URL
+                      </button>
+                    )}
                   </div>
-                  <div className="lg:col-span-6 h-52 overflow-y-auto rounded-xl border border-white/[0.07] bg-[#09090B] p-3.5 space-y-2 text-xs">
-                    {transcript.map((seg) => (
-                      <div key={seg.id}>
-                        <span className="font-mono text-zinc-500 mr-2">
-                          {seg.start.toFixed(1)}s
-                        </span>
-                        <span className="font-medium text-zinc-200 mr-1.5">
-                          {seg.speaker}:
-                        </span>
-                        <span className="text-zinc-400">{seg.text}</span>
-                      </div>
-                    ))}
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <div className="lg:col-span-6 aspect-video rounded-xl overflow-hidden border border-white/[0.08] bg-black">
+                      <video
+                        key={video.id}
+                        src={resolveMediaUrl(video.video_url)}
+                        controls
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div className="lg:col-span-6 h-52 overflow-y-auto rounded-xl border border-white/[0.07] bg-[#09090B] p-3.5 space-y-2 text-xs">
+                      {transcript.map((seg) => (
+                        <div key={seg.id}>
+                          <span className="font-mono text-zinc-500 mr-2">
+                            {seg.start.toFixed(1)}s
+                          </span>
+                          <span className="font-medium text-zinc-200 mr-1.5">
+                            {seg.speaker}:
+                          </span>
+                          <span className="text-zinc-400">{seg.text}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}
@@ -1569,66 +1684,285 @@ function StudioInner() {
       )}
 
       {/* =====================================================================
-          MODE 5: API
+          MODE 5: S3 OBJECT STORAGE & UNIVERSAL LLM LINK INTEGRATIONS
          ===================================================================== */}
       {mode === "api" && (
         <div className="flex-1 overflow-y-auto p-6 sm:p-10">
-          <div className="max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-5 rounded-xl border border-white/[0.08] bg-[#111114] p-5 space-y-4 text-xs">
-              <h2 className="text-sm font-semibold text-zinc-100">
-                Model &amp; API credentials
-              </h2>
-              <input
-                type="password"
-                placeholder="GEMINI_API_KEY (optional)"
-                value={config.gemini_api_key || ""}
-                onChange={(e) =>
-                  setConfig({ ...config, gemini_api_key: e.target.value })
-                }
-                className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
-              />
+          <div className="max-w-5xl mx-auto space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="heading-section text-xl font-semibold text-zinc-100">
+                  S3 Object Storage &amp; Universal LLM Link
+                </h1>
+                <p className="text-xs text-zinc-400 mt-1">
+                  Configure in Cloudflare Workers Secrets /{" "}
+                  <code>.env</code> for team-wide deployment, or override per
+                  browser workspace below.
+                </p>
+              </div>
               <button
-                onClick={() => notify("Credentials saved")}
-                className="w-full h-9 rounded-lg bg-zinc-100 text-zinc-950 font-semibold cursor-pointer"
+                type="button"
+                disabled={verifyingCloud}
+                onClick={handleSaveAndTestIntegrations}
+                className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-60 text-zinc-950 text-xs font-semibold cursor-pointer transition"
               >
-                Save changes
+                {verifyingCloud
+                  ? "Verifying S3 & LLM..."
+                  : "Save & Test Live Connection"}
               </button>
             </div>
-            <div className="lg:col-span-7 rounded-xl border border-white/[0.08] bg-[#111114] p-5 space-y-4">
-              <div className="inline-flex rounded-lg bg-[#09090B] p-0.5 border border-white/[0.08] text-xs">
-                {(["ts", "python", "curl"] as const).map((l) => (
-                  <button
-                    key={l}
-                    onClick={() => setSdkLang(l)}
-                    className={`px-3 py-1 rounded-md font-medium uppercase cursor-pointer ${
-                      sdkLang === l
-                        ? "bg-zinc-800 text-zinc-100"
-                        : "text-zinc-500"
+
+            {integrationHealth && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-4 flex items-center justify-between">
+                  <div>
+                    <div className="text-zinc-400">S3 / R2 SigV4 Storage</div>
+                    <div className="font-medium text-zinc-100 mt-0.5">
+                      {integrationHealth.s3.ok
+                        ? `Connected (${integrationHealth.s3.bucket})`
+                        : integrationHealth.s3.message || "Using Cloudflare / .env defaults"}
+                    </div>
+                  </div>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      integrationHealth.s3.ok ? "bg-emerald-400" : "bg-zinc-600"
                     }`}
-                  >
-                    {l}
-                  </button>
-                ))}
+                  />
+                </div>
+                <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-4 flex items-center justify-between">
+                  <div>
+                    <div className="text-zinc-400">Universal LLM &amp; ASR Engine</div>
+                    <div className="font-medium text-zinc-100 mt-0.5">
+                      {integrationHealth.llm.ok
+                        ? integrationHealth.llm.engine
+                        : integrationHealth.llm.message || "Standby"}
+                    </div>
+                  </div>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      integrationHealth.llm.ok ? "bg-emerald-400" : "bg-zinc-600"
+                    }`}
+                  />
+                </div>
               </div>
-              <pre className="rounded-lg bg-[#09090B] border border-white/[0.07] p-4 overflow-x-auto text-xs font-mono text-zinc-300 leading-relaxed">
-                <code>
-                  {sdkLang === "ts" &&
-                    `await clipforge.jobs.create({
-  sourceUrl: "https://youtube.com/watch?v=ep42",
-  videoStyle: "${videoStyleId}",
-  captionStyle: "${captionStyleId}",
-  colorLut: "${lutId}"
-});`}
-                  {sdkLang === "python" &&
-                    `requests.post("http://localhost:8090/api/jobs", json={
-    "video_id": "sample_podcast_ep42",
-    "config": {"caption_style": "${captionStyleId}", "video_style": "${videoStyleId}"}
-})`}
-                  {sdkLang === "curl" &&
-                    `curl -X POST http://localhost:8090/api/jobs \\
-  -d '{"video_id":"sample","config":{"caption_style":"${captionStyleId}"}}'`}
-                </code>
-              </pre>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
+              {/* Left: S3 / Cloudflare R2 Bucket Config */}
+              <div className="lg:col-span-6 rounded-xl border border-white/[0.08] bg-[#111114] p-5 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    1. S3 / Cloudflare R2 Bucket (SigV4)
+                  </h2>
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    PUT / GET Presign
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">
+                    S3 Endpoint URL (AWS S3, R2, MinIO, Wasabi)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="https://<account_id>.r2.cloudflarestorage.com"
+                    value={cloudCfg.s3EndpointUrl}
+                    onChange={(e) =>
+                      setCloudCfg({ ...cloudCfg, s3EndpointUrl: e.target.value })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">Bucket name</label>
+                    <input
+                      type="text"
+                      placeholder="clipforge-media"
+                      value={cloudCfg.s3Bucket}
+                      onChange={(e) =>
+                        setCloudCfg({ ...cloudCfg, s3Bucket: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">Region</label>
+                    <input
+                      type="text"
+                      placeholder="auto or us-east-1"
+                      value={cloudCfg.s3Region}
+                      onChange={(e) =>
+                        setCloudCfg({ ...cloudCfg, s3Region: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">Access Key ID</label>
+                  <input
+                    type="text"
+                    placeholder="AKIA... or R2 Access Key ID"
+                    value={cloudCfg.s3AccessKeyId}
+                    onChange={(e) =>
+                      setCloudCfg({
+                        ...cloudCfg,
+                        s3AccessKeyId: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">
+                    Secret Access Key
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="••••••••••••••••••••••••"
+                    value={cloudCfg.s3SecretAccessKey}
+                    onChange={(e) =>
+                      setCloudCfg({
+                        ...cloudCfg,
+                        s3SecretAccessKey: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">
+                    Public CDN Domain (optional — uses 7-day SigV4 GET if blank)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="https://cdn.yourstudio.com"
+                    value={cloudCfg.s3PublicDomain}
+                    onChange={(e) =>
+                      setCloudCfg({
+                        ...cloudCfg,
+                        s3PublicDomain: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+              </div>
+
+              {/* Right: Universal LLM Link & Audio ASR */}
+              <div className="lg:col-span-6 rounded-xl border border-white/[0.08] bg-[#111114] p-5 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    2. Universal LLM Link &amp; Speech ASR
+                  </h2>
+                  <span className="font-mono text-[10px] text-emerald-400">
+                    OpenAI / OpenRouter / Gemini
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-zinc-400 block">
+                    OpenAI-Compatible LLM Base URL (OpenRouter, Groq, OpenAI, vLLM)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="https://openrouter.ai/api/v1 or https://api.openai.com/v1"
+                    value={cloudCfg.llmBaseUrl}
+                    onChange={(e) =>
+                      setCloudCfg({ ...cloudCfg, llmBaseUrl: e.target.value })
+                    }
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">LLM API Key</label>
+                    <input
+                      type="password"
+                      placeholder="sk-..."
+                      value={cloudCfg.llmApiKey}
+                      onChange={(e) =>
+                        setCloudCfg({ ...cloudCfg, llmApiKey: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">Model ID</label>
+                    <input
+                      type="text"
+                      placeholder="gpt-4o-mini"
+                      value={cloudCfg.llmModel}
+                      onChange={(e) =>
+                        setCloudCfg({ ...cloudCfg, llmModel: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-white/[0.07] space-y-1">
+                  <label className="text-zinc-400 block">
+                    Gemini 2.5 Flash Key (powers BOTH native audio ASR &amp; viral scoring)
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="AIzaSy..."
+                    value={cloudCfg.geminiApiKey}
+                    onChange={(e) => {
+                      setCloudCfg({
+                        ...cloudCfg,
+                        geminiApiKey: e.target.value,
+                      });
+                      setConfig({ ...config, gemini_api_key: e.target.value });
+                    }}
+                    className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">
+                      Deepgram Nova-3 Key (optional ASR)
+                    </label>
+                    <input
+                      type="password"
+                      placeholder="Deepgram token..."
+                      value={cloudCfg.deepgramApiKey}
+                      onChange={(e) =>
+                        setCloudCfg({
+                          ...cloudCfg,
+                          deepgramApiKey: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">
+                      Groq Whisper Key (optional ASR)
+                    </label>
+                    <input
+                      type="password"
+                      placeholder="gsk_..."
+                      value={cloudCfg.groqApiKey}
+                      onChange={(e) =>
+                        setCloudCfg({
+                          ...cloudCfg,
+                          groqApiKey: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

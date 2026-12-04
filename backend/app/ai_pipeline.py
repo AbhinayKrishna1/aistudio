@@ -223,7 +223,83 @@ def discover_viral_candidates(
             return 0.5
         return float(np.percentile(rms[i0:i1], 80))
 
+    llm_base_url = (os.environ.get("LLM_BASE_URL") or "").strip().rstrip("/")
+    llm_api_key = (os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
+    llm_model = (os.environ.get("LLM_MODEL") or "gpt-4o-mini").strip()
     api_key = (config.gemini_api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
+
+    if llm_base_url and llm_api_key:
+        try:
+            import httpx
+
+            transcript_dump = "\n".join(
+                f"[Seg {s.id} | {s.start:.1f}s - {s.end:.1f}s | {s.speaker} | energy={window_energy(s.start, s.end):.2f}]: {s.text}"
+                for s in segments
+            )
+            prompt = f"""Analyze this timestamped transcript (total duration: {video_duration:.1f}s) and select the top {config.max_clips} non-overlapping viral short clips.
+Return ONLY a JSON array of objects with keys: start_seg_id (int), end_seg_id (int), title (str), hook_headline (str, ALL CAPS), hook_strength (int 75-99), standalone_clarity (int 75-99), emotional_value (int 75-99), pacing_retention (int 75-99), why_viral (str), broll_topic (str), social_caption (str), hashtags (array of 4 strings).
+
+Transcript:
+{transcript_dump}"""
+            chat_url = llm_base_url if llm_base_url.endswith("/chat/completions") else f"{llm_base_url}/chat/completions"
+            resp = httpx.post(
+                chat_url,
+                headers={"Authorization": f"Bearer {llm_api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": llm_model,
+                    "temperature": 0.2,
+                    "messages": [
+                        {"role": "system", "content": "Return valid raw JSON array only."},
+                        {"role": "user", "content": prompt},
+                    ],
+                },
+                timeout=45.0,
+            )
+            if resp.status_code < 400:
+                raw_txt = resp.json()["choices"][0]["message"]["content"]
+                json_match = re.search(r"\[.*\]", raw_txt, flags=re.DOTALL)
+                if json_match:
+                    parsed = json.loads(json_match.group(0))
+                    seg_map = {s.id: s for s in segments}
+                    candidates = []
+                    for item in parsed[: config.max_clips]:
+                        s_seg = seg_map.get(int(item["start_seg_id"]), segments[0])
+                        e_seg = seg_map.get(int(item["end_seg_id"]), s_seg)
+                        if e_seg.end <= s_seg.start:
+                            e_seg = s_seg
+                        overall = int(
+                            round(
+                                0.35 * int(item["hook_strength"])
+                                + 0.25 * int(item["emotional_value"])
+                                + 0.20 * int(item["standalone_clarity"])
+                                + 0.20 * int(item["pacing_retention"])
+                            )
+                        )
+                        candidates.append(
+                            {
+                                "start": s_seg.start,
+                                "end": e_seg.end,
+                                "seg_ids": [s.id for s in segments if s_seg.start <= s.start <= e_seg.end],
+                                "title": item["title"],
+                                "hook_headline": str(item["hook_headline"]).upper()[:34],
+                                "virality": ViralityBreakdown(
+                                    overall=min(99, max(70, overall)),
+                                    hook_strength=int(item["hook_strength"]),
+                                    standalone_clarity=int(item["standalone_clarity"]),
+                                    emotional_value=int(item["emotional_value"]),
+                                    pacing_retention=int(item["pacing_retention"]),
+                                ),
+                                "why_viral": item["why_viral"],
+                                "broll_topic": item["broll_topic"],
+                                "social_caption": item["social_caption"],
+                                "hashtags": item.get("hashtags", ["#ai", "#shorts", "#creator", "#viral"])[:4],
+                            }
+                        )
+                    if candidates:
+                        return candidates, f"LLM Link ({llm_model}) + Acoustic Prosody"
+        except Exception:
+            pass
+
     if api_key:
         try:
             import google.generativeai as genai

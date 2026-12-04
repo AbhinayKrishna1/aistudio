@@ -1,4 +1,5 @@
 import { detectFastApiWorker, resolveMediaUrl } from "./api";
+import { presignAndUploadToS3 } from "./cloudConfig";
 
 export interface StudioExportSpec {
   clipId: string;
@@ -257,7 +258,7 @@ ${aItems.join("\n")}
 export async function renderAndDownloadEditedVideo(
   spec: StudioExportSpec,
   onProgress?: (pct: number, statusText: string) => void
-): Promise<void> {
+): Promise<{ s3DeliveryUrl: string | null }> {
   const worker = await detectFastApiWorker();
   const wordStep = Math.max(0.2, spec.duration / Math.max(1, spec.rawWords.length));
 
@@ -308,7 +309,7 @@ export async function renderAndDownloadEditedVideo(
       a.click();
       document.body.removeChild(a);
       onProgress?.(100, "Export complete");
-      return;
+      return { s3DeliveryUrl: downloadUrl };
     }
   }
 
@@ -335,28 +336,50 @@ export async function renderAndDownloadEditedVideo(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("2D canvas context unavailable");
 
+  const cleanSrc = resolveMediaUrl(spec.videoUrl.split("#")[0]);
+  const isPreSlicedShowcase = cleanSrc.includes("/showcase/short-");
   const vid = document.createElement("video");
   vid.crossOrigin = "anonymous";
-  vid.src = resolveMediaUrl(spec.videoUrl.split("#")[0]);
-  vid.muted = true;
+  vid.src = cleanSrc;
   vid.playsInline = true;
 
   await new Promise<void>((resolve, reject) => {
     vid.onloadeddata = () => resolve();
-    vid.onerror = () => reject(new Error("Could not load source video for canvas export"));
+    vid.onerror = () =>
+      reject(new Error("Could not load source video for canvas export"));
   });
 
   const mimeCandidates = [
     "video/mp4;codecs=avc1",
-    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp9,opus",
     "video/webm",
   ];
   const chosenMime =
     mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "video/webm";
   const ext = chosenMime.includes("mp4") ? "mp4" : "webm";
 
-  const stream = canvas.captureStream(30);
-  const recorder = new MediaRecorder(stream, {
+  const canvasStream = canvas.captureStream(30);
+  // Capture synchronized source audio track without playing out loud through speakers
+  let audioCtx: AudioContext | null = null;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (AudioCtx) {
+      audioCtx = new AudioCtx();
+      const srcNode = audioCtx.createMediaElementSource(vid);
+      const destNode = audioCtx.createMediaStreamDestination();
+      srcNode.connect(destNode);
+      destNode.stream.getAudioTracks().forEach((t) => canvasStream.addTrack(t));
+    } else {
+      vid.muted = true;
+    }
+  } catch {
+    vid.muted = true;
+  }
+
+  const recorder = new MediaRecorder(canvasStream, {
     mimeType: chosenMime,
     videoBitsPerSecond: 6_000_000,
   });
@@ -368,7 +391,12 @@ export async function renderAndDownloadEditedVideo(
   const survivingWords = spec.rawWords.filter(
     (_, idx) => !spec.cutWordIndices.includes(idx)
   );
-  const renderDuration = Math.min(8.0, Math.max(3.5, vid.duration || 6.0));
+  const clipSpan = Math.max(2.5, spec.endTime - spec.startTime);
+  const startSeek = isPreSlicedShowcase ? 0 : Math.max(0, spec.startTime);
+  const renderDuration = Math.min(
+    24.0,
+    isPreSlicedShowcase ? Math.max(3.5, vid.duration || 8.0) : clipSpan
+  );
   const accentHex = spec.customAccentHex || "#4ADE80";
 
   const filterCss =
@@ -380,7 +408,7 @@ export async function renderAndDownloadEditedVideo(
       ? "sepia(0.18) contrast(1.08) saturate(1.12)"
       : "none";
 
-  vid.currentTime = 0;
+  vid.currentTime = startSeek;
   await vid.play();
   recorder.start(200);
 
@@ -505,16 +533,26 @@ export async function renderAndDownloadEditedVideo(
   await new Promise<void>((resolve) => {
     recorder.onstop = () => resolve();
   });
+  if (audioCtx) {
+    await audioCtx.close().catch(() => {});
+  }
 
   const safeSlug = spec.title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+  const outFilename = `${safeSlug || spec.clipId}_edited.${ext}`;
   const finalBlob = new Blob(chunks, { type: chosenMime });
-  triggerBlobDownload(
+
+  onProgress?.(96, "Syncing rendered clip to S3 storage...");
+  const s3Sync = await presignAndUploadToS3(
     finalBlob,
+    outFilename,
     chosenMime,
-    `${safeSlug || spec.clipId}_edited.${ext}`
+    "renders"
   );
+
+  triggerBlobDownload(finalBlob, chosenMime, outFilename);
   onProgress?.(100, "Export complete");
+  return { s3DeliveryUrl: s3Sync.deliveryUrl };
 }
