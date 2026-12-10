@@ -13,9 +13,19 @@ class CaptionStyle(str, Enum):
 
 class TargetLanguage(str, Enum):
     EN = "en"
+    HI = "hi"
+    HINGLISH = "hinglish"
+    TE = "te"
+    TA = "ta"
+    KN = "kn"
+    ML = "ml"
+    MR = "mr"
+    BN = "bn"
+    GU = "gu"
+    PA = "pa"
+    OR = "or"
     ES = "es"
     FR = "fr"
-    HI = "hi"
     JA = "ja"
 
 

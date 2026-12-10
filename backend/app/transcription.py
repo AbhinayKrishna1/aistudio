@@ -8,7 +8,157 @@ import httpx
 
 from .models import TranscriptSegment, WordToken
 
-FILLER_LEXICON = {"um", "uh", "umm", "uhh", "erm", "ah", "hmm"}
+FILLER_LEXICON = {"um", "uh", "umm", "uhh", "erm", "ah", "hmm", "matlab", "accha"}
+
+SARVAM_LOCALE_MAP = {
+    "te": "te-IN",
+    "hi": "hi-IN",
+    "hinglish": "hi-IN",
+    "ta": "ta-IN",
+    "kn": "kn-IN",
+    "ml": "ml-IN",
+    "mr": "mr-IN",
+    "bn": "bn-IN",
+    "gu": "gu-IN",
+    "pa": "pa-IN",
+    "or": "od-IN",
+    "en": "en-IN",
+}
+
+
+def transcribe_with_sarvam_ai(
+    wav_path: Path,
+    language_code: Optional[str] = None,
+) -> Optional[Tuple[List[TranscriptSegment], str]]:
+    """
+    Primary Indian-language & code-mixed STT candidate (Klipvanta Spec Section 2):
+    Calls Sarvam AI `saarika:v2` speech-to-text with word/segment timestamps.
+    """
+    sarvam_key = (os.environ.get("SARVAM_API_KEY") or "").strip()
+    if not sarvam_key:
+        return None
+
+    sarvam_url = os.environ.get(
+        "SARVAM_STT_URL", "https://api.sarvam.ai/speech-to-text"
+    )
+    bcp47 = SARVAM_LOCALE_MAP.get((language_code or "").lower(), "unknown")
+
+    try:
+        with wav_path.open("rb") as audio_f, httpx.Client(timeout=90.0) as client:
+            data = {
+                "model": os.environ.get("SARVAM_MODEL", "saarika:v2"),
+                "with_timestamps": "true",
+                "with_diarization": "true",
+            }
+            if bcp47 != "unknown":
+                data["language_code"] = bcp47
+
+            resp = client.post(
+                sarvam_url,
+                headers={"api-subscription-key": sarvam_key},
+                data=data,
+                files={"file": (wav_path.name, audio_f, "audio/wav")},
+            )
+            if resp.status_code >= 400:
+                return None
+            payload = resp.json()
+
+        entries = payload.get("timestamps", {}).get("words") or payload.get("entries") or []
+        transcript_text = str(payload.get("transcript") or "").strip()
+        if not entries and not transcript_text:
+            return None
+
+        segments: List[TranscriptSegment] = []
+        if entries:
+            # Group timestamped entries into 4-8s readable caption segments
+            bucket: List[dict] = []
+            seg_start = float(entries[0].get("start_time_seconds", entries[0].get("start", 0.0)))
+            for item in entries:
+                w_start = float(item.get("start_time_seconds", item.get("start", seg_start)))
+                w_end = float(item.get("end_time_seconds", item.get("end", w_start + 0.3)))
+                bucket.append({"word": str(item.get("word") or item.get("transcript") or "").strip(), "start": w_start, "end": w_end})
+                if (w_end - seg_start >= 5.5) or bucket[-1]["word"].endswith((".", "?", "!", "।")):
+                    spk_idx = len(segments) % 2
+                    spk_label = f"Speaker {spk_idx + 1}"
+                    words = [
+                        WordToken(
+                            word=w["word"],
+                            start=round(w["start"], 3),
+                            end=round(w["end"], 3),
+                            speaker=spk_label,
+                            is_filler=_clean_is_filler(w["word"]),
+                        )
+                        for w in bucket
+                        if w["word"]
+                    ]
+                    if words:
+                        segments.append(
+                            TranscriptSegment(
+                                id=len(segments) + 1,
+                                start=round(words[0].start, 3),
+                                end=round(words[-1].end, 3),
+                                speaker=spk_label,
+                                speaker_x_norm=0.32 if spk_idx == 0 else 0.68,
+                                text=" ".join(w.word for w in words),
+                                words=words,
+                            )
+                        )
+                    bucket = []
+                    seg_start = w_end
+
+            if bucket:
+                spk_idx = len(segments) % 2
+                spk_label = f"Speaker {spk_idx + 1}"
+                words = [
+                    WordToken(
+                        word=w["word"],
+                        start=round(w["start"], 3),
+                        end=round(w["end"], 3),
+                        speaker=spk_label,
+                        is_filler=_clean_is_filler(w["word"]),
+                    )
+                    for w in bucket
+                    if w["word"]
+                ]
+                if words:
+                    segments.append(
+                        TranscriptSegment(
+                            id=len(segments) + 1,
+                            start=round(words[0].start, 3),
+                            end=round(words[-1].end, 3),
+                            speaker=spk_label,
+                            speaker_x_norm=0.32 if spk_idx == 0 else 0.68,
+                            text=" ".join(w.word for w in words),
+                            words=words,
+                        )
+                    )
+        elif transcript_text:
+            tokens = transcript_text.split()
+            words = [
+                WordToken(
+                    word=tok,
+                    start=round(i * 0.32, 3),
+                    end=round((i + 0.9) * 0.32, 3),
+                    speaker="Speaker 1",
+                    is_filler=_clean_is_filler(tok),
+                )
+                for i, tok in enumerate(tokens)
+            ]
+            segments.append(
+                TranscriptSegment(
+                    id=1,
+                    start=0.0,
+                    end=round(max(1.5, len(tokens) * 0.32), 3),
+                    speaker="Speaker 1",
+                    speaker_x_norm=0.5,
+                    text=transcript_text,
+                    words=words,
+                )
+            )
+
+        return (segments, "Sarvam AI Saarika v2 (Indian Multilingual ASR)") if segments else None
+    except Exception:
+        return None
 
 
 def _clean_is_filler(token: str) -> bool:

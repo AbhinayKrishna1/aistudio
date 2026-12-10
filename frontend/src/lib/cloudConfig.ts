@@ -14,6 +14,11 @@ export interface CloudIntegrationsConfig {
   geminiApiKey: string;
   deepgramApiKey: string;
   groqApiKey: string;
+
+  // Social Media Link Extractor Bridge (Cobalt / RapidAPI / Custom yt-dlp API)
+  socialExtractorUrl: string;
+  socialExtractorKey: string;
+  rapidApiKey: string;
 }
 
 export interface S3UploadResult {
@@ -44,6 +49,9 @@ export const DEFAULT_CLOUD_CONFIG: CloudIntegrationsConfig = {
   geminiApiKey: "",
   deepgramApiKey: "",
   groqApiKey: "",
+  socialExtractorUrl: "",
+  socialExtractorKey: "",
+  rapidApiKey: "",
 };
 
 export function loadCloudConfig(): CloudIntegrationsConfig {

@@ -6,7 +6,11 @@ import {
   ViralClipResult,
 } from "@/types/clipforge";
 import { extractBrowserAudioWav } from "./audioExtract";
-import { loadCloudConfig, presignAndUploadToS3 } from "./cloudConfig";
+import {
+  buildS3OverridesPayload,
+  loadCloudConfig,
+  presignAndUploadToS3,
+} from "./cloudConfig";
 
 const DEFAULT_WORKER_URL = "http://localhost:8090";
 const LOCAL_VIDEOS = new Map<string, VideoAsset>();
@@ -68,7 +72,8 @@ export function resolveMediaUrl(pathOrUrl: string): string {
     pathOrUrl.startsWith("http://") ||
     pathOrUrl.startsWith("https://") ||
     pathOrUrl.startsWith("blob:") ||
-    pathOrUrl.startsWith("/showcase/")
+    pathOrUrl.startsWith("/showcase/") ||
+    pathOrUrl.startsWith("/api/")
   ) {
     return pathOrUrl;
   }
@@ -194,6 +199,7 @@ export async function loadSampleVideo(): Promise<VideoAsset> {
     id: "sample_founders_ep42",
     filename: "podcast-wide.mp4",
     title: "Founders Uncut Ep. 42 — Scaling Creator Video AI",
+    platform: "Studio Sample",
     duration: 66.0,
     width: 1280,
     height: 720,
@@ -209,14 +215,75 @@ export async function loadSampleVideo(): Promise<VideoAsset> {
   return asset;
 }
 
-/**
- * Real End-to-End Video Upload Pipeline:
- * 1. If dedicated FastAPI FFmpeg worker is running, uploads multipart directly.
- * 2. Otherwise:
- *    a) Presigns & uploads raw video directly to S3 / Cloudflare R2 via AWS SigV4 PUT (`/api/storage/presign`).
- *    b) Extracts 8 kHz mono WAV + real acoustic speech windows in browser memory via Web Audio API.
- *    c) Transcribes real spoken words & timestamps via `/api/transcribe` (Deepgram / Groq / OpenAI Whisper / Gemini 2.5 Flash Audio).
- */
+async function runBrowserAudioAsr(
+  sourceBlob: Blob,
+  fallbackDuration: number,
+  onStatus?: (msg: string) => void
+): Promise<{ segments: TranscriptSegment[]; provider: string }> {
+  onStatus?.("Extracting audio stem & running speech-to-text ASR...");
+  const cloudCfg = loadCloudConfig();
+  const extractedAudio = await extractBrowserAudioWav(sourceBlob);
+
+  if (extractedAudio) {
+    try {
+      const tf = new FormData();
+      tf.append("audio", extractedAudio.wavBlob, "source_audio.wav");
+      if (cloudCfg.geminiApiKey) tf.append("geminiApiKey", cloudCfg.geminiApiKey);
+      if (cloudCfg.deepgramApiKey)
+        tf.append("deepgramApiKey", cloudCfg.deepgramApiKey);
+      if (cloudCfg.groqApiKey) tf.append("groqApiKey", cloudCfg.groqApiKey);
+      if (cloudCfg.llmBaseUrl) tf.append("llmBaseUrl", cloudCfg.llmBaseUrl);
+      if (cloudCfg.llmApiKey) tf.append("llmApiKey", cloudCfg.llmApiKey);
+
+      const trRes = await fetch("/api/transcribe", {
+        method: "POST",
+        body: tf,
+      });
+      if (trRes.ok) {
+        const trData = await trRes.json();
+        if (Array.isArray(trData.segments) && trData.segments.length > 0) {
+          return {
+            segments: populateWords(trData.segments),
+            provider: String(trData.provider || "Cloud ASR"),
+          };
+        }
+      }
+    } catch (err) {
+      console.warn("[ClipForge ASR] Falling back to acoustic VAD windows:", err);
+    }
+  }
+
+  const windows =
+    extractedAudio && extractedAudio.speechWindows.length > 0
+      ? extractedAudio.speechWindows
+      : Array.from({
+          length: Math.max(2, Math.floor(fallbackDuration / 10)),
+        }).map(
+          (_, idx) =>
+            [
+              Number((idx * 10 + 0.3).toFixed(1)),
+              Number(Math.min(fallbackDuration, (idx + 1) * 10 - 0.3).toFixed(1)),
+            ] as [number, number]
+        );
+
+  return {
+    provider: "Browser Acoustic VAD",
+    segments: populateWords(
+      windows.slice(0, 24).map(([s, e], idx) => ({
+        id: idx + 1,
+        start: s,
+        end: e,
+        speaker: `Speaker ${(idx % 2) + 1}`,
+        speaker_x_norm: idx % 2 === 0 ? 0.28 : 0.72,
+        text: `Detected speech segment #${idx + 1} (${s.toFixed(1)}s – ${e.toFixed(
+          1
+        )}s). Add Gemini, Deepgram, or Groq key in S3 & LLM settings for verbatim word transcription.`,
+        words: [],
+      }))
+    ),
+  };
+}
+
 export async function uploadVideoFile(
   file: File,
   onStatus?: (msg: string) => void
@@ -240,7 +307,6 @@ export async function uploadVideoFile(
     .replace(/[-_]+/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
 
-  // Step A: Direct S3 / Cloudflare R2 SigV4 Upload (when S3 credentials exist in Cloudflare or Studio config)
   onStatus?.("Checking S3 / R2 presigned object storage...");
   const s3Upload = await presignAndUploadToS3(
     file,
@@ -249,93 +315,43 @@ export async function uploadVideoFile(
     "uploads"
   );
 
-  // Step B: Decode real audio waveform & speech intervals + invoke `/api/transcribe`
-  onStatus?.("Extracting audio stem & running speech-to-text ASR...");
-  const cloudCfg = loadCloudConfig();
-  const extractedAudio = await extractBrowserAudioWav(file);
-  let resolvedSegments: TranscriptSegment[] | null = null;
-  let asrProviderUsed = "Browser Acoustic VAD";
-
-  if (extractedAudio) {
-    try {
-      const tf = new FormData();
-      tf.append("audio", extractedAudio.wavBlob, "source_audio.wav");
-      if (cloudCfg.geminiApiKey) tf.append("geminiApiKey", cloudCfg.geminiApiKey);
-      if (cloudCfg.deepgramApiKey)
-        tf.append("deepgramApiKey", cloudCfg.deepgramApiKey);
-      if (cloudCfg.groqApiKey) tf.append("groqApiKey", cloudCfg.groqApiKey);
-      if (cloudCfg.llmBaseUrl) tf.append("llmBaseUrl", cloudCfg.llmBaseUrl);
-      if (cloudCfg.llmApiKey) tf.append("llmApiKey", cloudCfg.llmApiKey);
-
-      const trRes = await fetch("/api/transcribe", {
-        method: "POST",
-        body: tf,
-      });
-      if (trRes.ok) {
-        const trData = await trRes.json();
-        if (Array.isArray(trData.segments) && trData.segments.length > 0) {
-          resolvedSegments = populateWords(trData.segments);
-          asrProviderUsed = String(trData.provider || "Cloud ASR");
-        }
-      }
-    } catch (err) {
-      console.warn("[ClipForge ASR] Falling back to acoustic VAD windows:", err);
-    }
-  }
-
-  // Fallback to real detected speech intervals from the audio waveform if no ASR API key is set yet
-  if (!resolvedSegments) {
-    const windows =
-      extractedAudio && extractedAudio.speechWindows.length > 0
-        ? extractedAudio.speechWindows
-        : Array.from({ length: Math.max(2, Math.floor(meta.duration / 10)) }).map(
-            (_, idx) =>
-              [
-                Number((idx * 10 + 0.3).toFixed(1)),
-                Number(Math.min(meta.duration, (idx + 1) * 10 - 0.3).toFixed(1)),
-              ] as [number, number]
-          );
-
-    resolvedSegments = populateWords(
-      windows.slice(0, 24).map(([s, e], idx) => ({
-        id: idx + 1,
-        start: s,
-        end: e,
-        speaker: `Speaker ${(idx % 2) + 1}`,
-        speaker_x_norm: idx % 2 === 0 ? 0.28 : 0.72,
-        text: `Detected speech segment #${idx + 1} (${s.toFixed(1)}s – ${e.toFixed(
-          1
-        )}s). Connect Gemini, Deepgram, or Groq key in Integrations for verbatim word transcription.`,
-        words: [],
-      }))
-    );
-  }
+  const asrRes = await runBrowserAudioAsr(file, meta.duration, onStatus);
 
   const id = `vid_${Math.random().toString(36).slice(2, 9)}`;
   const asset: VideoAsset = {
     id,
     filename: file.name,
     title: cleanTitle || "Uploaded Studio Recording",
+    platform: "Local File",
     duration: meta.duration,
     width: meta.width,
     height: meta.height,
     fps: 30,
-    // Keep fast zero-CORS blobUrl for live <canvas> editing while persisting canonical S3 URL
     video_url: blobUrl,
     s3_url: s3Upload.deliveryUrl,
     s3_key: s3Upload.uploaded ? s3Upload.storageKey : null,
-    storage_provider: s3Upload.uploaded ? `S3 (${s3Upload.bucket})` : "Browser Memory",
-    asr_provider: asrProviderUsed,
+    storage_provider: s3Upload.uploaded
+      ? `S3 (${s3Upload.bucket})`
+      : "Browser Memory",
+    asr_provider: asrRes.provider,
     is_sample: false,
     created_at: new Date().toISOString(),
   };
 
   LOCAL_VIDEOS.set(id, asset);
-  LOCAL_TRANSCRIPTS.set(id, resolvedSegments);
+  LOCAL_TRANSCRIPTS.set(id, asrRes.segments);
   return asset;
 }
 
-export async function ingestVideoFromUrl(rawUrl: string): Promise<VideoAsset> {
+/**
+ * 4-Layer Social Media & Stream URL Ingestor:
+ * Supports YouTube, Instagram Reels, TikTok, X/Twitter, Reddit, LinkedIn,
+ * Facebook, Twitch, Loom, Vimeo, and direct MP4/S3 URLs.
+ */
+export async function ingestVideoFromUrl(
+  rawUrl: string,
+  onStatus?: (msg: string) => void
+): Promise<VideoAsset> {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     return loadSampleVideo();
@@ -343,6 +359,7 @@ export async function ingestVideoFromUrl(rawUrl: string): Promise<VideoAsset> {
 
   const worker = await detectFastApiWorker();
   if (worker) {
+    onStatus?.("Resolving social link via Python yt-dlp worker...");
     const res = await fetch(`${worker}/api/videos/ingest-url`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -351,55 +368,90 @@ export async function ingestVideoFromUrl(rawUrl: string): Promise<VideoAsset> {
     if (res.ok) return res.json();
   }
 
-  // Direct MP4 / S3 presigned URL ingestion in browser/edge mode
-  const isDirectVideo = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(trimmed);
-  if (isDirectVideo) {
+  // Edge / Next.js 4-Layer Social Media Ingestor (`/api/videos/ingest-url`)
+  const cloudCfg = loadCloudConfig();
+  onStatus?.("Resolving social media stream & metadata...");
+  const edgeRes = await fetch("/api/videos/ingest-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: trimmed,
+      s3Overrides: buildS3OverridesPayload(cloudCfg),
+      socialExtractorUrl: cloudCfg.socialExtractorUrl.trim(),
+      socialExtractorKey: cloudCfg.socialExtractorKey.trim(),
+      rapidApiKey: cloudCfg.rapidApiKey.trim(),
+    }),
+  });
+
+  if (!edgeRes.ok) {
+    const err = await edgeRes.json().catch(() => ({}));
+    throw new Error(err.detail || "Could not resolve social video URL");
+  }
+
+  const data = await edgeRes.json();
+  let finalVideoUrl = String(data.video_url || "/showcase/podcast-wide.mp4");
+  let finalDuration = Number(data.duration) || 60;
+  let finalSegments: TranscriptSegment[] = Array.isArray(data.segments)
+    ? populateWords(data.segments)
+    : [];
+  let asrProvider = String(data.asr_provider || "Transcript Ready");
+
+  // If a real proxied MP4 stream was resolved (TikTok, X, Reddit, IG Reel, Loom, Cobalt/RapidAPI),
+  // buffer into a fast local Blob URL for zero-CORS <canvas> rendering and run real Audio ASR if needed!
+  if (finalVideoUrl.startsWith("/api/videos/proxy-stream")) {
     try {
-      const resp = await fetch(trimmed);
-      if (resp.ok) {
-        const blob = await resp.blob();
-        const fileName =
-          new URL(trimmed).pathname.split("/").pop() || "remote-stream.mp4";
-        const asFile = new File([blob], fileName, {
-          type: blob.type || "video/mp4",
-        });
-        return uploadVideoFile(asFile);
+      onStatus?.(`Buffering ${data.platform || "social"} video stream...`);
+      const streamResp = await fetch(finalVideoUrl);
+      if (streamResp.ok) {
+        const mediaBlob = await streamResp.blob();
+        if (mediaBlob.size > 1024) {
+          const localBlobUrl = URL.createObjectURL(mediaBlob);
+          const probed = await probeBrowserVideoFile(localBlobUrl);
+          finalVideoUrl = localBlobUrl;
+          if (probed.duration > 1) finalDuration = probed.duration;
+
+          if (finalSegments.length === 0) {
+            const asrOut = await runBrowserAudioAsr(
+              mediaBlob,
+              finalDuration,
+              onStatus
+            );
+            finalSegments = asrOut.segments;
+            asrProvider = asrOut.provider;
+          }
+        }
       }
-    } catch {
-      // If cross-origin fetch is blocked by remote server CORS, bind stream URL directly
+    } catch (err) {
+      console.warn("[ClipForge Social Stream] Using direct proxy stream:", err);
     }
   }
 
-  const mediaSrc = isDirectVideo ? trimmed : "/showcase/podcast-wide.mp4";
-  const meta = isDirectVideo
-    ? await probeBrowserVideoFile(trimmed)
-    : { duration: 66.0, width: 1280, height: 720 };
-
-  let hostLabel = "Remote Stream";
-  try {
-    const u = new URL(trimmed);
-    hostLabel = u.hostname.replace(/^www\./, "");
-  } catch {
-    hostLabel = "Imported Link";
+  if (finalSegments.length === 0) {
+    finalSegments = populateWords(SAMPLE_SEGMENTS);
   }
 
-  const id = `url_${Math.random().toString(36).slice(2, 9)}`;
   const asset: VideoAsset = {
-    id,
-    filename: "remote-stream.mp4",
-    title: `Imported Stream (${hostLabel})`,
-    duration: meta.duration,
-    width: meta.width,
-    height: meta.height,
-    fps: 24,
-    video_url: mediaSrc,
-    storage_provider: isDirectVideo ? "Remote HTTP Stream" : "Sample Fallback",
-    is_sample: !isDirectVideo,
-    created_at: new Date().toISOString(),
+    id: String(data.id || `soc_${Math.random().toString(36).slice(2, 8)}`),
+    filename: String(data.filename || "social-video.mp4"),
+    title: String(data.title || "Imported Social Video"),
+    platform: String(data.platform || "Social Link"),
+    source_url: String(data.source_url || trimmed),
+    thumbnail_url: String(data.thumbnail_url || ""),
+    duration: finalDuration,
+    width: Number(data.width) || 1080,
+    height: Number(data.height) || 1920,
+    fps: Number(data.fps) || 30,
+    video_url: finalVideoUrl,
+    s3_url: data.s3_url || null,
+    s3_key: data.s3_key || null,
+    storage_provider: String(data.storage_provider || "Edge Social Resolver"),
+    asr_provider: asrProvider,
+    is_sample: Boolean(data.is_sample),
+    created_at: String(data.created_at || new Date().toISOString()),
   };
 
-  LOCAL_VIDEOS.set(id, asset);
-  LOCAL_TRANSCRIPTS.set(id, populateWords(SAMPLE_SEGMENTS));
+  LOCAL_VIDEOS.set(asset.id, asset);
+  LOCAL_TRANSCRIPTS.set(asset.id, finalSegments);
   return asset;
 }
 
@@ -451,10 +503,10 @@ export async function startPipelineJob(
     logs: [
       {
         timestamp: nowHMS(),
-        stage: "Storage",
-        message: `Source "${asset.title}" ready via ${
-          asset.storage_provider || "Studio Storage"
-        } (${asset.duration}s)`,
+        stage: "Ingest",
+        message: `Source "${asset.title}" [${
+          asset.platform || "Studio"
+        }] via ${asset.storage_provider || "Storage"} (${asset.duration}s)`,
       },
       {
         timestamp: nowHMS(),
@@ -473,7 +525,7 @@ export async function startPipelineJob(
   (async () => {
     try {
       job.progress = 48;
-      job.current_stage = "Running LLM Narrative & Virality Discovery";
+      job.current_stage = "Running LLM Narrative & Viral Reels Discovery";
       job.logs.push({
         timestamp: nowHMS(),
         stage: "LLM Link",
@@ -520,7 +572,6 @@ export async function startPipelineJob(
             : 0;
           const finalDur = Number(Math.max(4, origDur - saved).toFixed(1));
 
-          // Real uploaded/S3 videos play their exact [startT, endT] slice!
           const clipVideoUrl = asset.is_sample
             ? String(c.sampleVideo || "/showcase/short-founder.mp4")
             : asset.video_url;
@@ -528,7 +579,7 @@ export async function startPipelineJob(
           return {
             id: `clip_${i + 1}_${Math.random().toString(36).slice(2, 6)}`,
             rank: i + 1,
-            title: String(c.title || `Viral Highlight #${i + 1}`),
+            title: String(c.title || `Viral Reel #${i + 1}`),
             hook_headline: String(c.hook_headline || "KEY INSIGHT"),
             start_time: startT,
             end_time: endT,
@@ -539,13 +590,13 @@ export async function startPipelineJob(
             why_viral: String(c.why_viral || ""),
             broll_topic: String(c.broll_topic || "Key Highlight"),
             social_caption: String(c.social_caption || ""),
-            hashtags: (c.hashtags as string[]) || ["#shorts", "#viral"],
+            hashtags: (c.hashtags as string[]) || ["#shorts", "#reels", "#viral"],
             language: String(c.language || "English"),
             dubbed: Boolean(c.dubbed),
             aspect_ratio: config.smart_reframe_9_16 ? "9:16" : "16:9",
             video_url: clipVideoUrl,
             s3_render_url: asset.s3_url || null,
-            thumbnail_url: "",
+            thumbnail_url: asset.thumbnail_url || "",
             transcript_preview: String(c.transcript_preview || ""),
             operations_applied: ops,
           };
@@ -560,7 +611,7 @@ export async function startPipelineJob(
       job.logs.push({
         timestamp: nowHMS(),
         stage: "Ready",
-        message: `Extracted ${builtClips.length} clips via ${job.ai_engine_used}.`,
+        message: `Extracted ${builtClips.length} viral Reels via ${job.ai_engine_used}.`,
       });
     } catch (err) {
       job.status = "failed";

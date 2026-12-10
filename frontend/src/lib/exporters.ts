@@ -1,5 +1,6 @@
 import { detectFastApiWorker, resolveMediaUrl } from "./api";
 import { presignAndUploadToS3 } from "./cloudConfig";
+import { hasIndicScript, INDIC_FONT_STACK } from "./languages";
 
 export interface StudioExportSpec {
   clipId: string;
@@ -466,17 +467,20 @@ export async function renderAndDownloadEditedVideo(
 
       // Opening 2.5s hook banner
       if (spec.hookHeadline && elapsed <= 2.5) {
+        const hookHasIndic = hasIndicScript(spec.hookHeadline);
         ctx.fillStyle = "rgba(9, 9, 11, 0.88)";
         ctx.strokeStyle = "rgba(255,255,255,0.22)";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(36, 86, outW - 72, 64, 12);
+        ctx.roundRect(36, 86, outW - 72, 68, 12);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = "#FAFAFA";
-        ctx.font = "700 22px Inter, system-ui, sans-serif";
+        ctx.font = hookHasIndic
+          ? `700 22px ${INDIC_FONT_STACK}`
+          : "700 22px Inter, system-ui, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(spec.hookHeadline.slice(0, 34), outW / 2, 126);
+        ctx.fillText(spec.hookHeadline.slice(0, 38), outW / 2, 128);
         ctx.textAlign = "start";
       }
 
@@ -488,22 +492,33 @@ export async function renderAndDownloadEditedVideo(
         );
         const groupStart = Math.floor(activeIdx / 3) * 3;
         const group = survivingWords.slice(groupStart, groupStart + 3);
-        ctx.font = "800 42px Inter, system-ui, sans-serif";
-        const upperGroup = group.map((w) => w.toUpperCase());
+        const groupIsIndic = hasIndicScript(group.join(" "));
+        ctx.font = groupIsIndic
+          ? `700 38px ${INDIC_FONT_STACK}`
+          : "800 42px Inter, system-ui, sans-serif";
+        const displayGroup = group.map((w) =>
+          hasIndicScript(w) ? w : w.toUpperCase()
+        );
         const gap = 16;
-        const widths = upperGroup.map((w) => ctx.measureText(w).width);
+        const widths = displayGroup.map((w) => ctx.measureText(w).width);
         const totalLineW =
           widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, group.length - 1);
         let cx = (outW - totalLineW) / 2;
         const cy = (outH * spec.captionY) / 100;
 
-        upperGroup.forEach((wordTxt, idxInGrp) => {
+        displayGroup.forEach((wordTxt, idxInGrp) => {
           const isCurrent = groupStart + idxInGrp === activeIdx;
           const wPx = widths[idxInGrp];
           if (isCurrent) {
             ctx.fillStyle = accentHex;
             ctx.beginPath();
-            ctx.roundRect(cx - 10, cy - 38, wPx + 20, 52, 10);
+            ctx.roundRect(
+              cx - 10,
+              groupIsIndic ? cy - 42 : cy - 38,
+              wPx + 20,
+              groupIsIndic ? 60 : 52,
+              10
+            );
             ctx.fill();
             ctx.fillStyle = "#09090B";
           } else {

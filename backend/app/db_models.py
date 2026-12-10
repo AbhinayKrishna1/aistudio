@@ -40,9 +40,13 @@ class Organization(Base):
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
     plan_tier: Mapped[str] = mapped_column(String(32), default="starter")  # free | starter | pro | enterprise
 
-    # Metering & Stripe Billing
+    # Metering & Dual Credit Pools (Short-Caption Credits vs Long-Video Analysis Minutes)
     minutes_quota: Mapped[float] = mapped_column(Float, default=90.0)
     minutes_used: Mapped[float] = mapped_column(Float, default=0.0)
+    short_caption_credits_sec: Mapped[float] = mapped_column(Float, default=600.0)
+    long_video_credits_min: Mapped[float] = mapped_column(Float, default=30.0)
+    monthly_spend_cap_inr: Mapped[float] = mapped_column(Float, default=10000.0)
+    monthly_spend_used_inr: Mapped[float] = mapped_column(Float, default=0.0)
     stripe_customer_id: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, index=True)
     stripe_subscription_id: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
 
@@ -147,4 +151,90 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(120), nullable=False)  # e.g. auth.sso_login, clip.exported
     ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+# ============================================================================
+# KLIPVANTA MASTER SPEC v1.0 — PRODUCT B & METERING ENTITIES
+# ============================================================================
+class LongVideoSource(Base):
+    __tablename__ = "long_video_sources"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(String(36), index=True)
+    source_type: Mapped[str] = mapped_column(String(32), default="upload")  # upload | cloud_import | authorized_url
+    source_reference: Mapped[str] = mapped_column(Text, nullable=False)
+    rights_confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    media_asset_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    transcript_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    chunk_checkpoints_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ReelCandidate(Base):
+    __tablename__ = "reel_candidates"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(String(36), index=True)
+    source_id: Mapped[str] = mapped_column(ForeignKey("long_video_sources.id", ondelete="CASCADE"), index=True)
+    start_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    score: Mapped[int] = mapped_column(Integer, default=80)
+    score_reasons_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(32), default="candidates_ready")
+    model_version: Mapped[str] = mapped_column(String(64), default="klipvanta-heuristic-v1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ReelEdit(Base):
+    __tablename__ = "reel_edits"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    candidate_id: Mapped[str] = mapped_column(ForeignKey("reel_candidates.id", ondelete="CASCADE"), index=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    in_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    out_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    crop_keyframes_json: Mapped[list] = mapped_column(JSON, default=list)
+    caption_track_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    caption_tracks_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    style_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    title: Mapped[str] = mapped_column(String(255), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    hashtags_json: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ReelExport(Base):
+    __tablename__ = "reel_exports"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    reel_edit_id: Mapped[str] = mapped_column(ForeignKey("reel_edits.id", ondelete="CASCADE"), index=True)
+    render_job_id: Mapped[str] = mapped_column(String(64), index=True)
+    output_asset_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    output_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    format: Mapped[str] = mapped_column(String(16), default="mp4")  # mp4 | srt | vtt
+    aspect_ratio: Mapped[str] = mapped_column(String(16), default="9:16")  # 9:16 | 1:1 | 16:9
+    resolution: Mapped[str] = mapped_column(String(24), default="1080x1920")
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class AiUsageEvent(Base):
+    __tablename__ = "ai_usage_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[str] = mapped_column(String(64), index=True)
+    operation: Mapped[str] = mapped_column(String(64), nullable=False)  # stt_sarvam | indicxlit_batch | indictrans2 | reel_rank | render_mp4
+    input_units: Mapped[float] = mapped_column(Float, default=0.0)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    estimated_cost: Mapped[float] = mapped_column(Float, default=0.0)  # INR
+    actual_cost: Mapped[float] = mapped_column(Float, default=0.0)  # INR
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

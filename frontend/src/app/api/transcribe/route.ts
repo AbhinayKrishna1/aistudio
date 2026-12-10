@@ -78,11 +78,20 @@ export async function POST(req: NextRequest) {
     ).trim();
 
     const buf = Buffer.from(await audioFile.arrayBuffer());
+    const requestedLanguage = String(form.get("language") || "")
+      .trim()
+      .toLowerCase();
 
-    // 1. Deepgram Nova-3
+    // 1. Deepgram Nova-3 (Multilingual + Indian Regional Auto-Detect)
     if (deepgramKey) {
+      const dgLangParam =
+        requestedLanguage &&
+        requestedLanguage !== "auto" &&
+        requestedLanguage !== "hinglish"
+          ? `language=${encodeURIComponent(requestedLanguage)}`
+          : "detect_language=true";
       const dgRes = await fetch(
-        "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&diarize=true&utterances=true&filler_words=true",
+        `https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&diarize=true&utterances=true&filler_words=true&${dgLangParam}`,
         {
           method: "POST",
           headers: {
@@ -213,7 +222,7 @@ export async function POST(req: NextRequest) {
                     },
                   },
                   {
-                    text: `Transcribe this spoken audio accurately into timestamped speaker segments (3 to 9 seconds each), preserving any spoken filler words like "um" or "uh". Return ONLY a JSON array of objects with keys: "start" (number, seconds), "end" (number, seconds), "speaker" (string, e.g. "Speaker 1"), "text" (string).`,
+                    text: `Transcribe this spoken audio accurately into timestamped speaker segments (3 to 9 seconds each), preserving spoken language (including English, Hindi, Hinglish code-switching, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, Odia, Spanish, French, or Japanese) and any filler words like "um", "uh", "matlab", or "accha". Return ONLY a JSON array of objects with keys: "start" (number, seconds), "end" (number, seconds), "speaker" (string, e.g. "Speaker 1"), "text" (string).`,
                   },
                 ],
               },

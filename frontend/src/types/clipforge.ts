@@ -1,6 +1,21 @@
 export type CaptionStyle = string;
 export type ShortVideoStyle = string;
-export type TargetLanguage = "en" | "es" | "fr" | "hi" | "ja";
+export type TargetLanguage =
+  | "en"
+  | "hi"
+  | "hinglish"
+  | "te"
+  | "ta"
+  | "kn"
+  | "ml"
+  | "mr"
+  | "bn"
+  | "gu"
+  | "pa"
+  | "or"
+  | "es"
+  | "fr"
+  | "ja";
 
 export interface WordToken {
   word: string;
@@ -24,6 +39,9 @@ export interface VideoAsset {
   id: string;
   filename: string;
   title: string;
+  platform?: string;
+  source_url?: string;
+  thumbnail_url?: string;
   duration: number;
   width: number;
   height: number;
