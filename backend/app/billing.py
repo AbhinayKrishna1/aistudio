@@ -10,18 +10,85 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from .db_models import Organization, UsageLedger
+from .db_models import AiUsageEvent, Organization, UsageLedger
 
 STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
+ENABLE_10H_PRODUCTION_JOBS = os.environ.get("ENABLE_10H_PRODUCTION_JOBS", "false").lower() == "true"
 
 PLAN_QUOTAS_MINUTES: Dict[str, float] = {
-    "free": 90.0,
-    "starter": 150.0,
+    "free": 10.0,
+    "starter": 60.0,
+    "creator": 240.0,
     "pro": 600.0,
+    "agency": 1800.0,
     "enterprise": 10000.0,
 }
+
+# Klipvanta Spec Section 8: Configurable per-job duration caps (minutes).
+# Never interpreted as unlimited monthly processing allowances.
+PER_JOB_DURATION_CAPS_MINUTES: Dict[str, float] = {
+    "free": 10.0,
+    "starter": 30.0,
+    "creator": 120.0,
+    "pro": 300.0,
+    "agency": 600.0 if ENABLE_10H_PRODUCTION_JOBS else 300.0,
+    "enterprise": 600.0,
+}
+
+# Initial operating spend envelope: INR 5,000 - 10,000/month hypothesis
+ESTIMATED_UNIT_COST_INR: Dict[str, float] = {
+    "stt_sarvam_per_min": 0.45,
+    "stt_whisper_per_min": 0.25,
+    "indicxlit_per_1k_chars": 0.04,
+    "indictrans2_per_1k_chars": 0.08,
+    "reel_rank_llm_per_min": 0.18,
+    "render_ffmpeg_per_min": 0.55,
+}
+
+
+def validate_per_job_duration_cap(plan_tier: str, duration_sec: float, is_short_caption: bool = False) -> None:
+    """Enforce Product A (<= 60s) and Product B per-tier duration caps before enqueueing work."""
+    if is_short_caption and duration_sec > 62.0:
+        raise HTTPException(
+            status_code=400,
+            detail="Product A Short-Form Caption Studio accepts 30-60 second videos. Use Product B AI Reel Generator for long-form media.",
+        )
+    tier = (plan_tier or "free").lower()
+    cap_min = PER_JOB_DURATION_CAPS_MINUTES.get(tier, 10.0)
+    dur_min = duration_sec / 60.0
+    if dur_min > cap_min:
+        raise HTTPException(
+            status_code=402,
+            detail=(
+                f"Source duration ({dur_min:.1f} min) exceeds per-job cap ({cap_min:.0f} min) for the '{tier}' plan. "
+                "Prepaid credits or a higher plan tier are required."
+            ),
+        )
+
+
+def log_ai_usage_event(
+    db: Session,
+    tenant_id: str,
+    job_id: str,
+    operation: str,
+    input_units: float,
+    provider: str,
+    estimated_cost_inr: float,
+) -> AiUsageEvent:
+    ev = AiUsageEvent(
+        tenant_id=tenant_id,
+        job_id=job_id,
+        operation=operation,
+        input_units=round(input_units, 3),
+        provider=provider,
+        estimated_cost=round(estimated_cost_inr, 4),
+        actual_cost=round(estimated_cost_inr, 4),
+    )
+    db.add(ev)
+    db.commit()
+    return ev
 
 STRIPE_PRICE_IDS: Dict[str, str] = {
     "starter_monthly": os.environ.get("STRIPE_PRICE_STARTER_MONTHLY", "price_starter_mo"),

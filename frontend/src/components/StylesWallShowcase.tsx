@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { Search, X } from "lucide-react";
 import {
   CAPTION_CATEGORIES,
   CAPTION_STYLES,
@@ -53,7 +54,7 @@ export default function StylesWallShowcase({
   const activeLut = controlledLutId ?? internalLut;
 
   useEffect(() => {
-    const timer = setInterval(() => setTick((t) => t + 1), 540);
+    const timer = setInterval(() => setTick((t) => t + 1), 520);
     return () => clearInterval(timer);
   }, []);
 
@@ -84,8 +85,8 @@ export default function StylesWallShowcase({
   return (
     <div className="space-y-8">
       {/* Live Preview Stage + 12 Video Framing Styles & 6 LUTs */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-2xl border border-white/[0.08] bg-[#111114] p-5 sm:p-7">
-        <div className="lg:col-span-4 flex flex-col items-center justify-center space-y-3 bg-[#09090B] rounded-xl p-4 border border-white/[0.07]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-2xl border border-white/[0.09] bg-gradient-to-b from-[#141418] to-[#0F0F12] p-5 sm:p-7 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.6)]">
+        <div className="lg:col-span-4 flex flex-col items-center justify-center space-y-3.5 bg-[#09090B] rounded-xl p-5 border border-white/[0.07]">
           <ShortVideoStage
             videoUrl="/showcase/short-founder.mp4"
             secondaryVideoUrl="/showcase/podcast-wide.mp4"
@@ -97,11 +98,12 @@ export default function StylesWallShowcase({
             progressPct={((tick % 7) / 6) * 100}
             muted={true}
           />
-          <div className="text-center text-xs text-zinc-500">
-            <span className="text-zinc-200 font-medium">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#121216] border border-white/[0.08] text-[11px] text-zinc-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <span className="text-zinc-100 font-medium">
               {CAPTION_STYLES.find((c) => c.id === activeCaption)?.name}
-            </span>{" "}
-            ·{" "}
+            </span>
+            <span className="text-zinc-700">·</span>
             <span>
               {SHORT_VIDEO_STYLES.find((v) => v.id === activeVideoStyle)?.name}
             </span>
@@ -115,7 +117,7 @@ export default function StylesWallShowcase({
                 Framing layouts (12)
               </h3>
               <span className="text-xs text-zinc-500">
-                Select a layout to preview live
+                Click any frame architecture to preview live
               </span>
             </div>
 
@@ -125,18 +127,19 @@ export default function StylesWallShowcase({
                 return (
                   <button
                     key={vs.id}
+                    type="button"
                     onClick={() => pickVideoStyle(vs.id)}
-                    className={`text-left rounded-xl border p-3 transition cursor-pointer space-y-1 ${
+                    className={`text-left rounded-xl border p-3 transition-all duration-200 cursor-pointer space-y-1 ${
                       selected
-                        ? "border-zinc-300 bg-zinc-800/70"
-                        : "border-white/[0.07] bg-[#09090B] hover:border-white/[0.18]"
+                        ? "border-zinc-200 bg-zinc-800/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]"
+                        : "border-white/[0.07] bg-[#09090B] hover:border-white/[0.18] hover:bg-[#0D0D11]"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-xs font-medium text-zinc-100 truncate">
                         {vs.name}
                       </span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0">
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-900 border border-white/[0.06] text-zinc-400 shrink-0">
                         {vs.aspect}
                       </span>
                     </div>
@@ -152,14 +155,14 @@ export default function StylesWallShowcase({
           <div className="space-y-2.5 pt-4 border-t border-white/[0.07]">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold uppercase tracking-wider text-zinc-400">
-                Color grade LUTs (6)
+                Cinema color LUTs (6)
               </span>
               {mode === "landing" && (
                 <Link
                   href="/studio"
-                  className="text-zinc-300 hover:text-white font-medium"
+                  className="text-zinc-200 hover:text-white font-medium transition"
                 >
-                  Open in Studio →
+                  Customize in Studio →
                 </Link>
               )}
             </div>
@@ -167,11 +170,12 @@ export default function StylesWallShowcase({
               {COLOR_GRADE_LUTS.map((lut) => (
                 <button
                   key={lut.id}
+                  type="button"
                   onClick={() => pickLut(lut.id)}
-                  className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
                     activeLut === lut.id
-                      ? "border-zinc-300 bg-zinc-800 text-white"
-                      : "border-white/[0.08] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                      ? "border-zinc-200 bg-zinc-800 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                      : "border-white/[0.08] bg-[#09090B] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.18]"
                   }`}
                 >
                   {lut.name}
@@ -195,27 +199,41 @@ export default function StylesWallShowcase({
               return (
                 <button
                   key={cat}
+                  type="button"
                   onClick={() => setCategory(cat)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
                     active
-                      ? "bg-zinc-100 text-zinc-950"
-                      : "bg-[#111114] border border-white/[0.08] text-zinc-400 hover:text-zinc-200"
+                      ? "bg-zinc-100 text-zinc-950 font-semibold shadow-sm"
+                      : "bg-[#111114] border border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.16]"
                   }`}
                 >
                   {cat}{" "}
-                  <span className="opacity-60 tabular-nums">({count})</span>
+                  <span className="opacity-65 tabular-nums">({count})</span>
                 </button>
               );
             })}
           </div>
 
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={`Filter ${CAPTION_STYLES.length} presets...`}
-            className="w-full md:w-60 rounded-lg border border-white/[0.09] bg-[#111114] px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500"
-          />
+          <div className="relative w-full md:w-64">
+            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`Search ${CAPTION_STYLES.length} presets...`}
+              className="w-full rounded-lg border border-white/[0.09] bg-[#111114] pl-8 pr-8 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400 transition"
+            />
+            {search && (
+              <button
+                type="button"
+                aria-label="Clear filter"
+                onClick={() => setSearch("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="max-h-[460px] overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
@@ -224,11 +242,12 @@ export default function StylesWallShowcase({
             return (
               <button
                 key={style.id}
+                type="button"
                 onClick={() => pickCaption(style.id)}
-                className={`rounded-xl border p-3 text-left transition cursor-pointer flex flex-col justify-between space-y-2.5 ${
+                className={`group rounded-xl border p-3 text-left transition-all duration-200 cursor-pointer flex flex-col justify-between space-y-2.5 ${
                   isSelected
-                    ? "border-zinc-300 bg-zinc-800/50"
-                    : "border-white/[0.08] bg-[#111114] hover:border-white/[0.18]"
+                    ? "border-zinc-200 bg-zinc-800/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]"
+                    : "border-white/[0.08] bg-[#111114] hover:border-white/[0.20] hover:-translate-y-0.5"
                 }`}
               >
                 <div className="h-14 w-full rounded-lg bg-[#09090B] border border-white/[0.05] flex items-center justify-center overflow-hidden px-2">

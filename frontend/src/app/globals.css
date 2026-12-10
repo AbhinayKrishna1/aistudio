@@ -2,12 +2,14 @@
 
 :root {
   --bg-canvas: #09090b;
-  --bg-panel: #0f0f12;
-  --bg-elevated: #16161a;
-  --border-hairline: #1f1f24;
+  --bg-panel: #0e0e11;
+  --bg-elevated: #141418;
+  --border-hairline: rgba(255, 255, 255, 0.08);
   --fg-primary: #fafafa;
   --fg-secondary: #a1a1aa;
   --fg-muted: #71717a;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 html {
@@ -23,32 +25,89 @@ body {
     "SF Pro Text", "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   min-height: 100vh;
   overflow-x: hidden;
 }
 
 .heading-display {
   font-family: var(--font-jakarta), var(--font-inter), sans-serif;
-  letter-spacing: -0.038em;
-  line-height: 1.05;
+  letter-spacing: -0.04em;
+  line-height: 1.04;
+  text-wrap: balance;
 }
 
 .heading-section {
   font-family: var(--font-jakarta), var(--font-inter), sans-serif;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
+  letter-spacing: -0.032em;
+  line-height: 1.08;
+  text-wrap: balance;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Architectural subtle surface elevation (Linear / Vercel style) */
-.surface-card {
-  background-color: #111114;
+/* Specular Linear / Raycast Surface Elevation */
+.surface-card,
+.surface-bevel {
+  background: linear-gradient(180deg, #131317 0%, #0f0f12 100%);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04),
-    0 1px 2px 0 rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06),
+    0 8px 24px -8px rgba(0, 0, 0, 0.65),
+    0 1px 2px 0 rgba(0, 0, 0, 0.5);
+}
+
+/* Masked Architectural Dot Matrix */
+.bg-architectural-dots {
+  background-image: radial-gradient(
+    rgba(255, 255, 255, 0.09) 1px,
+    transparent 1px
+  );
+  background-size: 24px 24px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(
+    ellipse 70% 60% at 50% 40%,
+    #000 35%,
+    transparent 100%
+  );
+}
+
+/* Edge-Faded Horizontal Mask for Marquees */
+.mask-fade-x {
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 12%,
+    #000 88%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 12%,
+    #000 88%,
+    transparent 100%
+  );
+}
+
+/* Machined Hardware Keycap */
+.kbd-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.25rem;
+  padding: 0 0.35rem;
+  font-family: var(--font-mono), monospace;
+  font-size: 10px;
+  font-weight: 500;
+  color: #a1a1aa;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 /* Smooth Infinite Marquee */
@@ -64,19 +123,63 @@ body {
 .animate-marquee {
   display: flex;
   width: max-content;
-  animation: marqueeScroll 38s linear infinite;
+  animation: marqueeScroll 40s linear infinite;
+  will-change: transform;
 }
 
 .animate-marquee:hover {
   animation-play-state: paused;
 }
 
+/* Dataflow Pipeline Beam */
+@keyframes pipelineBeam {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.animate-pipeline-beam {
+  animation: pipelineBeam 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee,
+  .animate-pipeline-beam {
+    animation: none !important;
+  }
+}
+
+/* Precision Range Sliders */
 input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
   height: 4px;
   border-radius: 999px;
   background: #27272a;
+  outline: none;
 }
 
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #fafafa;
+  border: 2px solid #09090b;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+  transition: transform 150ms var(--ease-spring);
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+/* Slim Architectural Scrollbars */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;

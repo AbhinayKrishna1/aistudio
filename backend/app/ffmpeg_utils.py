@@ -203,8 +203,60 @@ def load_font(size: int, bold: bool = True, lang: str = "en"):
     from PIL import ImageFont
 
     candidates: List[str] = []
-    if lang == "hi":
-        candidates.extend(["/System/Library/Fonts/Kohinoor.ttc", "/System/Library/Fonts/SFIndia.ttc"])
+    indic_font_map: Dict[str, List[str]] = {
+        "hi": [
+            "/System/Library/Fonts/Kohinoor.ttc",
+            "/System/Library/Fonts/SFIndia.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
+        ],
+        "mr": [
+            "/System/Library/Fonts/Kohinoor.ttc",
+            "/System/Library/Fonts/SFIndia.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
+        ],
+        "te": [
+            "/System/Library/Fonts/KohinoorTelugu.ttc",
+            "/System/Library/Fonts/Supplemental/Telugu Sangam MN.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansTelugu-Bold.ttf",
+        ],
+        "ta": [
+            "/System/Library/Fonts/Supplemental/Tamil Sangam MN.ttc",
+            "/System/Library/Fonts/Supplemental/Tamil MN.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf",
+        ],
+        "kn": [
+            "/System/Library/Fonts/Supplemental/Kannada Sangam MN.ttc",
+            "/System/Library/Fonts/Supplemental/Kannada MN.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansKannada-Bold.ttf",
+        ],
+        "ml": [
+            "/System/Library/Fonts/Supplemental/Malayalam Sangam MN.ttc",
+            "/System/Library/Fonts/Supplemental/Malayalam MN.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansMalayalam-Bold.ttf",
+        ],
+        "bn": [
+            "/System/Library/Fonts/KohinoorBangla.ttc",
+            "/System/Library/Fonts/Supplemental/Bangla Sangam MN.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf",
+        ],
+        "gu": [
+            "/System/Library/Fonts/KohinoorGujarati.ttc",
+            "/System/Library/Fonts/Supplemental/Gujarati Sangam MN.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansGujarati-Bold.ttf",
+        ],
+        "pa": [
+            "/System/Library/Fonts/Supplemental/Gurmukhi MN.ttc",
+            "/System/Library/Fonts/Supplemental/Gurmukhi Sangam MN.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansGurmukhi-Bold.ttf",
+        ],
+        "or": [
+            "/System/Library/Fonts/Supplemental/Oriya Sangam MN.ttc",
+            "/System/Library/Fonts/Supplemental/Oriya MN.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansOriya-Bold.ttf",
+        ],
+    }
+    if lang in indic_font_map:
+        candidates.extend(indic_font_map[lang])
     elif lang == "ja":
         candidates.extend(
             [

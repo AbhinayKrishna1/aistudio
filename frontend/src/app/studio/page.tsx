@@ -66,6 +66,7 @@ import {
   saveCloudConfig,
   verifyCloudIntegrations,
 } from "@/lib/cloudConfig";
+import { detectSocialPlatform } from "@/lib/socialPlatforms";
 
 type TopWorkspaceMode = "editor" | "create" | "styles" | "schedule" | "api";
 type EditorToolDock = "captions" | "layouts" | "script" | "polish" | "clips";
@@ -257,9 +258,11 @@ function StudioInner() {
   >({});
 
   const stageVideoRef = useRef<HTMLVideoElement | null>(null);
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(14.6);
+  const [isDragOver, setIsDragOver] = useState(false);
 
   const [scheduledPosts, setScheduledPosts] = useState<ScheduledPost[]>([
     {
@@ -309,12 +312,53 @@ function StudioInner() {
     setCloudCfg(loadCloudConfig());
   }, []);
 
+  // Global Pro NLE Keyboard Shortcuts (Space, Cmd/Ctrl+K, Left/Right step, Escape)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setMode("editor");
+        setTimeout(() => commandInputRef.current?.focus(), 20);
+        return;
+      }
+      if (e.key === "Escape") {
+        setShowExportModal(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.code === "Space" && mode === "editor") {
+        e.preventDefault();
+        toggleStagePlay();
+      } else if (e.key === "ArrowLeft" && mode === "editor") {
+        e.preventDefault();
+        const safeD = Math.max(1, videoDuration);
+        seekStageVideo(Math.max(0, (currentTime - 2) / safeD));
+      } else if (e.key === "ArrowRight" && mode === "editor") {
+        e.preventDefault();
+        const safeD = Math.max(1, videoDuration);
+        seekStageVideo(Math.min(1, (currentTime + 2) / safeD));
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   useEffect(() => {
     const incomingUrl = searchParams.get("url");
+    const autoRun = searchParams.get("auto") === "1";
     if (incomingUrl && !demoTriggeredRef.current) {
       demoTriggeredRef.current = true;
       setUrlInput(incomingUrl);
-      handleIngestUrl(incomingUrl);
+      handleIngestUrl(incomingUrl, autoRun);
       return;
     }
     if (searchParams.get("demo") === "1" && !demoTriggeredRef.current) {
@@ -380,25 +424,59 @@ function StudioInner() {
     }
   }
 
-  async function handleIngestUrl(targetUrl?: string) {
+  async function handleIngestUrl(targetUrl?: string, autoExtract = false) {
     const raw = (targetUrl ?? urlInput).trim();
     if (!raw) {
-      notify("Paste a valid video URL first");
+      notify("Paste a social media or video URL first");
       return;
     }
     setLoadingSource(true);
+    setUploadStatusText("Resolving social media link...");
     try {
-      const asset = await ingestVideoFromUrl(raw);
+      const asset = await ingestVideoFromUrl(raw, (msg) =>
+        setUploadStatusText(msg)
+      );
       setVideo(asset);
       const segs = await fetchTranscript(asset.id);
       setTranscript(segs);
       setMode("create");
-      notify(`Ingested ${asset.title}`);
+      notify(
+        `Ingested ${asset.platform ? `[${asset.platform}] ` : ""}${asset.title}`
+      );
+      if (autoExtract) {
+        const created = await startPipelineJob(asset.id, {
+          ...config,
+          caption_style: captionStyleId,
+          video_style: videoStyleId,
+          color_lut: lutId,
+        });
+        setJob(created);
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : "URL ingest failed");
     } finally {
       setLoadingSource(false);
+      setUploadStatusText("");
     }
+  }
+
+  function buildReviewShareUrl(): string {
+    const qp = new URLSearchParams({
+      title: activeClip.title,
+      video: activeClip.video_url.startsWith("blob:")
+        ? activeClip.s3_render_url || "/showcase/short-founder.mp4"
+        : activeClip.video_url,
+      score: String(activeClip.virality.overall),
+      hook: activeClip.hook_headline,
+      preset: captionStyleId,
+      layout: videoStyleId,
+      lut: lutId,
+      words: spokenWordsAfterCut.join(" "),
+    });
+    const rel = `/review?${qp.toString()}`;
+    return typeof window !== "undefined"
+      ? `${window.location.origin}${rel}`
+      : rel;
   }
 
   function buildCurrentExportSpec(): StudioExportSpec {
@@ -1253,32 +1331,51 @@ function StudioInner() {
 
             {/* 3. CENTER VIDEO STAGE (CLEAN ARCHITECTURAL THEATER) */}
             <div className="flex-1 min-w-0 bg-[#09090B] relative flex flex-col items-center justify-between p-4 overflow-hidden">
-              {/* Top Minimal Command Bar (Linear Cmd+K Style — Zero Rainbow Borders) */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  executeCopilotCommand(copilotPrompt);
-                }}
-                className="w-full max-w-xl flex items-center gap-2 rounded-lg border border-white/[0.10] bg-[#111114] px-3 h-9 focus-within:border-zinc-500 transition z-20"
-              >
-                <span className="text-[11px] font-mono text-zinc-500 shrink-0">
-                  ⌘K
-                </span>
-                <input
-                  type="text"
-                  value={copilotPrompt}
-                  onChange={(e) => setCopilotPrompt(e.target.value)}
-                  placeholder="Edit clip with command (e.g. 'split screen + MrBeast yellow + Sony warm')..."
-                  className="w-full bg-transparent text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="h-6 px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
+              {/* Top Minimal Command Bar + Quick Restyle Chips */}
+              <div className="w-full max-w-xl space-y-2 z-20">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    executeCopilotCommand(copilotPrompt);
+                  }}
+                  className="w-full flex items-center gap-2 rounded-lg border border-white/[0.10] bg-[#111114] px-3 h-9 focus-within:border-zinc-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_8px_24px_rgba(0,0,0,0.5)] transition"
                 >
-                  <span>Apply</span>
-                  <CornerDownLeft className="w-3 h-3" />
-                </button>
-              </form>
+                  <span className="kbd-cap shrink-0">⌘K</span>
+                  <input
+                    ref={commandInputRef}
+                    type="text"
+                    value={copilotPrompt}
+                    onChange={(e) => setCopilotPrompt(e.target.value)}
+                    placeholder="Edit clip with command (e.g. 'split screen + MrBeast yellow + Sony warm')..."
+                    className="w-full bg-transparent text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="h-6 px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
+                  >
+                    <span>Apply</span>
+                    <CornerDownLeft className="w-3 h-3" />
+                  </button>
+                </form>
+
+                <div className="hidden sm:flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+                  {[
+                    ["50/50 Split + Impact", "split screen + beast yellow"],
+                    ["Blurred Card + Warm", "blurred card + warm"],
+                    ["1-Word Slam + Teal", "single word slam + teal lut"],
+                    ["Trim 'um/uh' Fillers", "trim filler words"],
+                  ].map(([label, cmd]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => executeCopilotCommand(cmd)}
+                      className="px-2.5 py-0.5 rounded-md border border-white/[0.07] bg-[#111114]/90 hover:border-white/[0.18] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               {/* Center Video Viewport */}
               <div className="my-auto flex items-center justify-center scale-[0.86] 2xl:scale-95 origin-center">
@@ -1428,21 +1525,48 @@ function StudioInner() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/[0.07]">
-                <button
-                  onClick={() => scheduleActiveClip("YouTube Shorts")}
-                  className="h-8 px-2.5 rounded-lg border border-white/[0.10] hover:border-white/[0.22] bg-[#09090B] text-[12px] font-medium text-zinc-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+              <div className="space-y-2 pt-2 border-t border-white/[0.07]">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => scheduleActiveClip("YouTube Shorts")}
+                    className="h-8 px-2.5 rounded-lg border border-white/[0.10] hover:border-white/[0.22] bg-[#09090B] text-[12px] font-medium text-zinc-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-zinc-400" />
+                    Schedule
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowExportModal(true)}
+                    className="h-8 px-2.5 rounded-lg bg-zinc-100 hover:bg-white text-[12px] font-semibold text-zinc-950 flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export
+                  </button>
+                </div>
+
+                <Link
+                  href={`/review?${new URLSearchParams({
+                    title: activeClip.title,
+                    video: activeClip.video_url.startsWith("blob:")
+                      ? activeClip.s3_render_url || "/showcase/short-founder.mp4"
+                      : activeClip.video_url,
+                    score: String(activeClip.virality.overall),
+                    hook: activeClip.hook_headline,
+                    preset: captionStyleId,
+                    layout: videoStyleId,
+                    lut: lutId,
+                    words: spokenWordsAfterCut.join(" "),
+                  }).toString()}`}
+                  onClick={() => {
+                    navigator.clipboard
+                      .writeText(buildReviewShareUrl())
+                      .catch(() => {});
+                  }}
+                  className="w-full h-8 rounded-lg border border-white/[0.08] bg-[#09090B] hover:border-white/[0.18] text-[11.5px] font-medium text-zinc-300 hover:text-white flex items-center justify-center gap-1.5 transition"
                 >
-                  <Share2 className="w-3.5 h-3.5 text-zinc-400" />
-                  Schedule
-                </button>
-                <button
-                  onClick={() => setShowExportModal(true)}
-                  className="h-8 px-2.5 rounded-lg bg-zinc-100 hover:bg-white text-[12px] font-semibold text-zinc-950 flex items-center justify-center gap-1.5 transition cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Export
-                </button>
+                  <span>Open &amp; Copy Client Review Link →</span>
+                </Link>
               </div>
             </aside>
           </div>
@@ -1465,23 +1589,41 @@ function StudioInner() {
       )}
 
       {/* =====================================================================
-          MODE 2: IMPORT & EXTRACT
+          MODE 2: IMPORT & EXTRACT (WITH DRAG & DROP + LIVE PIPELINE LOGS)
          ===================================================================== */}
       {mode === "create" && (
         <div className="flex-1 overflow-y-auto p-6 sm:p-10">
           <div className="max-w-4xl mx-auto space-y-8">
-            <div className="rounded-2xl border border-white/[0.08] bg-[#111114] p-7 space-y-6">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
+              }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+                const f = e.dataTransfer.files?.[0];
+                if (f) processUploadedFile(f);
+              }}
+              className={`rounded-2xl border transition-colors p-7 space-y-6 ${
+                isDragOver
+                  ? "border-emerald-400/60 bg-[#131716]"
+                  : "border-white/[0.08] bg-[#111114]"
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h1 className="heading-section text-xl font-semibold text-zinc-100">
                     Import source video
                   </h1>
                   <p className="text-xs text-zinc-400 mt-1">
-                    Paste a URL, upload a local MP4/MOV file, or load the sample
-                    recording.
+                    Drag &amp; drop an MP4/MOV/WebM recording anywhere on this
+                    card, paste a stream URL, or load the sample podcast.
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setMode("editor")}
                   className="h-8 px-3 rounded-lg border border-white/[0.10] text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
                 >
@@ -1490,25 +1632,36 @@ function StudioInner() {
               </div>
 
               <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 rounded-xl border border-white/[0.10] bg-[#09090B] p-1.5">
-                <div className="flex items-center gap-2.5 flex-1 px-3 py-1.5">
+                <div className="flex items-center gap-2.5 flex-1 px-3 py-1.5 min-w-0">
                   <Link2 className="w-4 h-4 text-zinc-500 shrink-0" />
                   <input
                     type="text"
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="Paste YouTube, Riverside, Zoom, or Loom URL..."
+                    placeholder="Paste YouTube, Instagram Reel, TikTok, X, Reddit, Loom, or S3 URL..."
                     className="w-full bg-transparent text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
                   />
+                  {detectSocialPlatform(urlInput) && (
+                    <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10.5px] font-medium text-emerald-400">
+                      {detectSocialPlatform(urlInput)?.shortBadge}
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
-                    onClick={() => handleIngestUrl()}
-                    disabled={loadingSource}
-                    className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 border border-white/[0.08] transition cursor-pointer"
+                    type="button"
+                    onClick={() => handleIngestUrl(undefined, true)}
+                    disabled={loadingSource || isRunning}
+                    className="h-9 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition cursor-pointer"
                   >
-                    {loadingSource ? "Importing..." : "Import URL"}
+                    {loadingSource
+                      ? "Resolving..."
+                      : isRunning
+                      ? `Extracting (${job?.progress}%)...`
+                      : "Import & Extract Reels"}
                   </button>
                   <button
+                    type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={loadingSource}
                     className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 border border-white/[0.08] transition cursor-pointer"
@@ -1516,21 +1669,23 @@ function StudioInner() {
                     Upload file
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleLoadSample(false)}
                     disabled={loadingSource}
                     className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-300 border border-white/[0.08] transition cursor-pointer"
                   >
                     Sample podcast
                   </button>
-                  <button
-                    onClick={handleRunPipeline}
-                    disabled={isRunning}
-                    className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition cursor-pointer"
-                  >
-                    {isRunning
-                      ? `Processing (${job?.progress}%)...`
-                      : "Extract clips"}
-                  </button>
+                  {video && (
+                    <button
+                      type="button"
+                      onClick={handleRunPipeline}
+                      disabled={isRunning}
+                      className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-100 text-xs font-medium border border-white/[0.12] transition cursor-pointer"
+                    >
+                      Re-run AI
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1956,6 +2111,77 @@ function StudioInner() {
                         setCloudCfg({
                           ...cloudCfg,
                           groqApiKey: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Full-Width Row: Social Media Extractor Bridge */}
+              <div className="lg:col-span-12 rounded-xl border border-white/[0.08] bg-[#111114] p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-zinc-100">
+                      3. Social Media Video Extractor Bridge (Instagram Reels, TikTok, YouTube 1080p)
+                    </h2>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      X/Twitter, Reddit, TikTok, YouTube transcripts &amp; direct MP4s resolve natively at the Edge. Add a Cobalt endpoint or RapidAPI key below for authenticated 1080p Instagram Reels &amp; YouTube MP4 streams.
+                    </p>
+                  </div>
+                  <span className="font-mono text-[10px] text-emerald-400">
+                    4-Layer Cascade
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">
+                      Social Extractor API URL (Cobalt-compatible)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="https://cobalt.yourdomain.com"
+                      value={cloudCfg.socialExtractorUrl}
+                      onChange={(e) =>
+                        setCloudCfg({
+                          ...cloudCfg,
+                          socialExtractorUrl: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">
+                      Extractor API Key (optional)
+                    </label>
+                    <input
+                      type="password"
+                      placeholder="Api-Key ..."
+                      value={cloudCfg.socialExtractorKey}
+                      onChange={(e) =>
+                        setCloudCfg({
+                          ...cloudCfg,
+                          socialExtractorKey: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-zinc-400 block">
+                      RapidAPI Social Downloader Key (optional)
+                    </label>
+                    <input
+                      type="password"
+                      placeholder="x-rapidapi-key..."
+                      value={cloudCfg.rapidApiKey}
+                      onChange={(e) =>
+                        setCloudCfg({
+                          ...cloudCfg,
+                          rapidApiKey: e.target.value,
                         })
                       }
                       className="w-full rounded-lg bg-[#09090B] border border-white/[0.10] px-3 h-9 text-zinc-100 focus:outline-none focus:border-zinc-500"

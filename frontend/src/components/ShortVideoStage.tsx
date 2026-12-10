@@ -347,11 +347,24 @@ export default function ShortVideoStage({
         />
       </div>
 
-      {/* Optional broadcast safe-zone margin overlay */}
+      {/* Optional broadcast safe-zone margin overlay (TikTok / Reels / Shorts UI Guides) */}
       {showSafeZone && (
-        <div className="pointer-events-none absolute inset-3 border border-dashed border-white/40 rounded-lg flex flex-col justify-between p-2 text-[9px] font-mono text-white/70 z-30">
-          <span>9:16 SAFE MARGIN</span>
-          <span className="self-end">CAPTION ZONE</span>
+        <div className="pointer-events-none absolute inset-3 border border-dashed border-white/40 rounded-lg flex flex-col justify-between p-2 text-[9px] font-mono text-white/75 z-30">
+          <div className="flex items-center justify-between">
+            <span className="px-1.5 py-0.5 rounded bg-black/70">
+              9:16 ACTION SAFE
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-black/70">TOP UI</span>
+          </div>
+          <div className="self-end w-7 h-28 rounded border border-dashed border-white/30 bg-black/35 flex items-center justify-center">
+            <span className="-rotate-90 whitespace-nowrap text-[8px] text-white/60">
+              ICONS
+            </span>
+          </div>
+          <div className="border-t border-dashed border-white/35 pt-1 flex items-center justify-between">
+            <span>CAPTION SAFE</span>
+            <span>LOWER THIRD</span>
+          </div>
         </div>
       )}
     </div>

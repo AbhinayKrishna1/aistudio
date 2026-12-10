@@ -2,6 +2,7 @@
 
 import React from "react";
 import { CaptionStyleSpec, getCaptionStyleById } from "@/lib/captionStyles";
+import { hasIndicScript, INDIC_FONT_STACK } from "@/lib/languages";
 
 interface LiveCaptionRendererProps {
   styleId: string;
@@ -81,12 +82,16 @@ export default function LiveCaptionRenderer({
       : "15px";
 
   const fontMeta = resolveFontMeta(spec.fontFamily, spec.fontWeight);
+  const containsIndic = hasIndicScript(visibleWords.join(" "));
+  const effectiveFamily = containsIndic ? INDIC_FONT_STACK : fontMeta.family;
+  const effectiveWeight = containsIndic ? 700 : fontMeta.weight;
+  const effectiveTracking = containsIndic ? "0em" : fontMeta.tracking;
 
   return (
     <div
       style={{
         background: spec.containerBg || "transparent",
-        fontFamily: fontMeta.family,
+        fontFamily: effectiveFamily,
       }}
       className={`inline-flex flex-wrap items-center justify-center gap-1.5 rounded-lg px-2.5 py-1 transition-all duration-150 ${
         spec.containerBg ? "backdrop-blur-md border border-white/10" : ""
@@ -94,7 +99,9 @@ export default function LiveCaptionRenderer({
     >
       {visibleWords.map((rawWord, idx) => {
         const isCurrent = chunkStart + idx === safeIdx;
-        const text = spec.uppercase ? rawWord.toUpperCase() : rawWord;
+        const wordIsIndic = hasIndicScript(rawWord);
+        const text =
+          spec.uppercase && !wordIsIndic ? rawWord.toUpperCase() : rawWord;
 
         const resolvedBg = isCurrent
           ? customAccentHex || spec.activeBg || "transparent"
@@ -116,9 +123,10 @@ export default function LiveCaptionRenderer({
             key={`${rawWord}-${idx}`}
             style={{
               fontSize: fontSizePx,
-              fontWeight: fontMeta.weight,
-              letterSpacing: fontMeta.tracking,
-              fontStyle: spec.italic ? "italic" : "normal",
+              fontWeight: effectiveWeight,
+              letterSpacing: effectiveTracking,
+              lineHeight: wordIsIndic ? 1.45 : 1.2,
+              fontStyle: spec.italic && !wordIsIndic ? "italic" : "normal",
               color: resolvedColor,
               background: resolvedBg,
               border: isCurrent ? spec.activeBorder || "none" : "none",
@@ -127,7 +135,9 @@ export default function LiveCaptionRenderer({
                 ? spec.glowColor || spec.textShadow
                 : spec.textShadow,
             }}
-            className={`px-1.5 py-0.5 rounded tracking-tight leading-tight transition-transform duration-150 ${
+            className={`px-1.5 ${
+              wordIsIndic ? "py-1" : "py-0.5 tracking-tight leading-tight"
+            } rounded transition-transform duration-150 ${
               isCurrent ? "-translate-y-0.5 scale-[1.04]" : "opacity-90"
             }`}
           >

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getLanguageSpec } from "@/lib/languages";
 
 interface AnalyzeSegmentInput {
   id: number;
@@ -103,15 +104,15 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as AnalyzeRequest;
     const duration = Math.max(8, Number(body.duration) || 60);
     const maxClips = Math.max(1, Math.min(6, Number(body.maxClips) || 3));
-    const targetLang = body.dubbing ? body.targetLanguage || "es" : "en";
-    const langLabels: Record<string, string> = {
-      en: "English",
-      es: "Spanish",
-      fr: "French",
-      hi: "Hindi",
-      ja: "Japanese",
-    };
-    const targetLangName = langLabels[targetLang] || "English";
+    const rawTarget = String(body.targetLanguage || "")
+      .trim()
+      .toLowerCase();
+    const targetLang = rawTarget || (body.dubbing ? "hi" : "en");
+    const langSpec = getLanguageSpec(targetLang);
+    const targetLangName =
+      targetLang === "hinglish"
+        ? "Hinglish (conversational Hindi-English in Roman script)"
+        : `${langSpec.label} (${langSpec.scriptName} script)`;
 
     const segments = Array.isArray(body.segments) ? body.segments : [];
     const llmBaseUrl = (
@@ -148,8 +149,10 @@ export async function POST(req: NextRequest) {
         1
       )}s) and extract the top ${maxClips} non-overlapping viral vertical short clips (each 8s to 28s long, grounded strictly in the provided segment timestamps).
 ${
-  targetLang !== "en"
-    ? `Translate "hook_headline", "transcript_preview", and "social_caption" naturally into ${targetLangName}.`
+  targetLang === "hinglish"
+    ? `Write "hook_headline", "transcript_preview", and "social_caption" in natural viral Indian creator Hinglish (conversational Hindi-English code-mixed speech written in Roman alphabet).`
+    : targetLang !== "en"
+    ? `Translate "hook_headline", "transcript_preview", and "social_caption" naturally into conversational ${targetLangName} using authentic native script.`
     : `Keep "transcript_preview" as the exact spoken words from the chosen timestamp window.`
 }
 
@@ -284,15 +287,20 @@ ${transcriptDump}`;
       const s1 = Math.max(s0 + 6, Number(sub[sub.length - 1].end || s0 + 14));
       const score = Math.max(86, 98 - idx * 3);
 
+      const isLocalized = targetLang !== "en";
+      const fallbackPreview = isLocalized
+        ? langSpec.studioSampleLines[idx % langSpec.studioSampleLines.length]
+        : combined;
+
       return {
         rank: idx + 1,
         title: opener ? `${opener}...` : `Highlight #${idx + 1}`,
-        hook_headline: (opener || "HIGH-RETENTION MOMENT")
-          .toUpperCase()
-          .slice(0, 30),
+        hook_headline: isLocalized
+          ? langSpec.heroHook
+          : (opener || "HIGH-RETENTION MOMENT").toUpperCase().slice(0, 30),
         start_time: Number(s0.toFixed(1)),
         end_time: Number(Math.min(duration, s1).toFixed(1)),
-        transcript_preview: combined,
+        transcript_preview: fallbackPreview,
         virality: {
           overall: score,
           hook_strength: Math.min(99, score + 1),
